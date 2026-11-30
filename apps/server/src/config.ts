@@ -95,6 +95,16 @@ export const DEFAULT_WS_AGENT_RATE_LIMIT = 10; // msg/s per agent
 export const DEFAULT_WS_AGENT_BURST = 10;
 
 /**
+ * Workspace-level RPC rate limiting (M3).
+ *
+ * Per-tenant request rate limit to prevent a single noisy tenant from
+ * exhausting server resources. Soft rejection (`-32005`) with `retryAfterMs`.
+ * Platform admin is exempt.
+ */
+export const DEFAULT_WORKSPACE_RATE_LIMIT_PER_SECOND = 1000;
+export const DEFAULT_WORKSPACE_RATE_LIMIT_BURST = 2000;
+
+/**
  * Task lifecycle knobs (US-008).
  *
  * `TASK_OPEN_TTL_SECONDS` is the safety net for tasks published without a
@@ -178,6 +188,10 @@ export interface ServerConfig {
   readonly wsAgentRateLimit: number;
   /** Per-agent token bucket capacity. */
   readonly wsAgentBurst: number;
+  /** Workspace-level RPC rate limit (requests/second, per workspace). */
+  readonly workspaceRateLimitPerSecond: number;
+  /** Workspace-level token bucket capacity. */
+  readonly workspaceRateLimitBurst: number;
   /**
    * Reclaim `open` tasks older than this many seconds even when they have no
    * `deadline` (`0` disables the TTL sweep; deadlines are always honoured).
@@ -535,6 +549,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       DEFAULT_WS_AGENT_BURST,
       1_000_000,
     ),
+    workspaceRateLimitPerSecond: parsePositiveInt(
+      env.WORKSPACE_RATE_LIMIT_PER_SECOND,
+      'WORKSPACE_RATE_LIMIT_PER_SECOND',
+      DEFAULT_WORKSPACE_RATE_LIMIT_PER_SECOND,
+      1_000_000,
+    ),
+    workspaceRateLimitBurst: parsePositiveInt(
+      env.WORKSPACE_RATE_LIMIT_BURST,
+      'WORKSPACE_RATE_LIMIT_BURST',
+      DEFAULT_WORKSPACE_RATE_LIMIT_BURST,
+      1_000_000,
+    ),
     taskOpenTtlSeconds: parseNonNegativeInt(
       env.TASK_OPEN_TTL_SECONDS,
       'TASK_OPEN_TTL_SECONDS',
@@ -640,6 +666,8 @@ export function describeConfig(config: ServerConfig): Record<string, unknown> {
     wsConnectionBurst: config.wsConnectionBurst,
     wsAgentRateLimit: config.wsAgentRateLimit,
     wsAgentBurst: config.wsAgentBurst,
+    workspaceRateLimitPerSecond: config.workspaceRateLimitPerSecond,
+    workspaceRateLimitBurst: config.workspaceRateLimitBurst,
     taskOpenTtlSeconds: config.taskOpenTtlSeconds,
     taskReclaimIntervalSeconds: config.taskReclaimIntervalSeconds,
     taskBidCompactionIntervalSeconds: config.taskBidCompactionIntervalSeconds,

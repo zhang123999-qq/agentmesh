@@ -212,6 +212,11 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
     workspaceId: 'default',
     tokenVerifier: (token) => tokens.verify(token),
     metrics,
+    workspaceRateLimiter: {
+      ratePerSecond: config.workspaceRateLimitPerSecond,
+      burst: config.workspaceRateLimitBurst,
+      maxEntries: 10_000,
+    },
     onSystemError: async (payload) => {
       await options.onSystemError?.(payload);
       for (const sink of systemErrorSinks) await sink(payload);

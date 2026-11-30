@@ -36,6 +36,7 @@ import { readTokenFromParams } from './auth/token.js';
 import type { AuthContext } from './auth/roles.js';
 import type { MetricsRegistry } from './metrics.js';
 import { DEFAULT_WORKSPACE_ID, type HandlerRegistry } from './registry.js';
+import { WorkspaceRateLimiter } from './auth/workspace-rate-limit.js';
 
 /** Transport-provided context for one inbound message. */
 export interface DispatchContext {
@@ -109,6 +110,8 @@ export interface RpcDispatcherOptions {
   readonly tokenVerifier?: (token: string) => Promise<AuthContext> | AuthContext;
   /** Optional metrics sink for rpc request/duration counters (observability). */
   readonly metrics?: MetricsRegistry;
+  /** Workspace-level rate limiter (M3). Optional; if omitted, no workspace-level limiting. */
+  readonly workspaceRateLimiter?: { ratePerSecond: number; burst: number; maxEntries?: number };
 }
 
 /**
@@ -250,6 +253,7 @@ export class RpcDispatcher {
   readonly #onSystemError?: SystemErrorNotifier;
   readonly #tokenVerifier?: (token: string) => Promise<AuthContext> | AuthContext;
   readonly #metrics?: MetricsRegistry;
+  readonly #workspaceRateLimiter?: WorkspaceRateLimiter;
 
   constructor(options: RpcDispatcherOptions) {
     this.#registry = options.registry;
@@ -262,6 +266,13 @@ export class RpcDispatcher {
     }
     if (options.tokenVerifier !== undefined) {
       this.#tokenVerifier = options.tokenVerifier;
+    }
+    if (options.workspaceRateLimiter !== undefined) {
+      this.#workspaceRateLimiter = new WorkspaceRateLimiter(
+        options.workspaceRateLimiter.ratePerSecond,
+        options.workspaceRateLimiter.burst,
+        options.workspaceRateLimiter.maxEntries,
+      );
     }
   }
 
@@ -448,6 +459,51 @@ export class RpcDispatcher {
     // The authenticated identity also wins for the handler's `agentId`, so a
     // spoofed header cannot make audit logs disagree with authorisation.
     const callerId = auth?.agentId ?? agentId;
+
+    // ---- workspace-level rate limit (M3) ----
+    // Skip for platform admin (role === 'admin') to avoid blocking admin operations.
+    if (this.#workspaceRateLimiter !== undefined && auth?.role !== 'admin') {
+      const rateDecision = this.#workspaceRateLimiter.tryConsume(workspaceId);
+      if (!rateDecision.allowed) {
+        const durationMs = elapsed();
+        log.warn({
+          method,
+          agentId: callerId,
+          workspaceId,
+          scope: 'workspace',
+          retryAfterMs: rateDecision.retryAfterMs,
+          msg: 'rpc.rate_limited',
+        });
+        this.#metrics?.incCounter(
+          'agentmesh_rpc_requests_total',
+          { method, code: String(JsonRpcErrorCode.RateLimited) },
+          'RPC requests by method and outcome',
+        );
+        return finish(
+          {
+            kind: frame.kind,
+            method,
+            agentId: callerId,
+            ...(isRequest
+              ? {
+                  response: errorResponse(
+                    id,
+                    JsonRpcErrorCode.RateLimited,
+                    'Rate limit exceeded',
+                    {
+                      scope: 'workspace',
+                      limit: this.#workspaceRateLimiter!.ratePerSecond,
+                      burst: this.#workspaceRateLimiter!.burst,
+                      retryAfterMs: rateDecision.retryAfterMs,
+                    },
+                  ),
+                }
+              : {}),
+          },
+          durationMs,
+        );
+      }
+    }
 
     // ---- invoke ----------------------------------------------------------
     const handlerLogger = log.child({ method, agentId: callerId });
