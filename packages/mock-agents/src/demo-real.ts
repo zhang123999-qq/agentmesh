@@ -40,6 +40,23 @@ const delay = (ms: number): Promise<void> =>
     setTimeout(resolveDelay, ms);
   });
 
+async function waitForTaskStatus(
+  client: AgentMeshClient,
+  taskId: string,
+  targetStatus: string,
+  timeoutMs = 60_000,
+  pollMs = 1000,
+): Promise<TaskView> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const task = await client.getTask({ taskId });
+    if (task.status === targetStatus) return task;
+    if (task.status === 'failed') throw new Error(`Task ${taskId} failed: ${task.blockedBy.join(', ')}`);
+    await delay(pollMs);
+  }
+  throw new Error(`Timeout waiting for task ${taskId} to reach ${targetStatus}`);
+}
+
 interface CollectedEvent {
   readonly type: string;
   readonly seq: number;
@@ -48,8 +65,8 @@ interface CollectedEvent {
 
 export interface DemoTasks {
   readonly code: TaskView;
-  readonly rework: TaskView;
   readonly cancelled: TaskView;
+  // rework is not used in this demo
 }
 
 export interface DemoAward {
@@ -147,7 +164,7 @@ export async function runDemoReal(): Promise<DemoResult> {
   try {
     await Promise.all([plannerClient.connect(), coderClient.connect()]);
     await plannerClient.authenticate({ name: 'demo-admin', secret: seeded.secret });
-    await coderClient.register({ name: 'demo-coder', skills: ['typescript', 'coding'] });
+    // coderClient is registered via coderAdapter below; no separate register needed
 
     const channel = await plannerClient.createChannel({ name: 'demo-real' });
     const channelId = channel.channel.channelId;
@@ -205,12 +222,20 @@ export async function runDemoReal(): Promise<DemoResult> {
       strategy: 'auto',
     });
 
-    // Wait for the adapter to finish the task
-    await delay(3000); // give LLM time
+    // Wait for the adapter to finish the task (LLM call + complete)
+    const inReview = await waitForTaskStatus(plannerClient, codeTask.task.id, 'review');
+    console.log('[demo:real] Task in review, approving...');
+    const approved = await plannerClient.review({
+      taskId: codeTask.task.id,
+      expectedVersion: inReview.version,
+      decision: 'approve',
+      comment: 'LLM output accepted',
+    });
+    console.log('[demo:real] Task approved:', approved.task.status);
 
-    const finalCode = await plannerClient.getTask({ taskId: codeTask.task.id });
+    // Wait for final status (should be 'done')
+    const finalCode = await waitForTaskStatus(plannerClient, codeTask.task.id, 'done');
     console.log('[demo:real] Final task status:', finalCode.status);
-    // Note: artifacts are stored in event payload; getTask doesn't return them
     console.log('[demo:real] Task completed, check events for artifacts');
 
     // (b) Cancel a second task
@@ -222,6 +247,8 @@ export async function runDemoReal(): Promise<DemoResult> {
     });
 
     await delay(500);
+
+    const cancelledFinal = await plannerClient.getTask({ taskId: cancelledTask.task.id });
 
     const awards: DemoAward[] = collected
       .filter((event) => event.type === 'task.awarded')
@@ -245,8 +272,8 @@ export async function runDemoReal(): Promise<DemoResult> {
       channelId,
       tasks: {
         code: summarize(finalCode),
-        rework: summarize({ ...finalCode, id: 'rework-placeholder' }),
-        cancelled: summarize(finalCode),
+        // rework: not used in this demo
+        cancelled: summarize(cancelledFinal),
       },
       awards,
       eventTypes: collected.map((event) => event.type),

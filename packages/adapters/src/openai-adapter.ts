@@ -35,6 +35,11 @@ export interface OpenAIAdapterConfig extends AgentAdapterConfig {
   readonly timeoutMs?: number;
   /** Retries after the first attempt (0–10, default 3). */
   readonly maxRetries?: number;
+  /**
+   * First backoff delay in ms; doubles per retry (default 1000). Exposed so
+   * tests can exercise the retry path without real multi-second waits.
+   */
+  readonly retryBaseDelayMs?: number;
   /** Default `OPENAI_API_KEY`. Required either way. */
   readonly apiKey?: string;
   readonly systemPrompt?: string;
@@ -98,6 +103,11 @@ function validateConfig(config: OpenAIAdapterConfig): void {
       throw new TypeError('maxRetries must be an integer between 0 and 10');
     }
   }
+  if (config.retryBaseDelayMs !== undefined) {
+    if (!Number.isSafeInteger(config.retryBaseDelayMs) || config.retryBaseDelayMs < 0) {
+      throw new TypeError('retryBaseDelayMs must be a non-negative integer');
+    }
+  }
   if (config.temperature !== undefined) {
     if (typeof config.temperature !== 'number' || config.temperature < 0 || config.temperature > 2) {
       throw new TypeError('temperature must be a number between 0 and 2');
@@ -115,6 +125,7 @@ export class OpenAIAdapter extends BaseAgentAdapter {
   readonly #model: string;
   readonly #timeoutMs: number;
   readonly #maxRetries: number;
+  readonly #retryBaseDelayMs: number;
   readonly #systemPrompt: string;
   readonly #temperature: number;
   readonly #maxTokens: number;
@@ -137,6 +148,7 @@ export class OpenAIAdapter extends BaseAgentAdapter {
     this.#model = config.model ?? readEnv('OPENAI_MODEL') ?? 'gpt-4o-mini';
     this.#timeoutMs = config.timeoutMs ?? Number.parseInt(readEnv('OPENAI_TIMEOUT_MS') ?? '60000', 10);
     this.#maxRetries = config.maxRetries ?? 3;
+    this.#retryBaseDelayMs = config.retryBaseDelayMs ?? 1000;
     this.#systemPrompt = config.systemPrompt ?? readEnv('OPENAI_SYSTEM_PROMPT') ?? DEFAULT_SYSTEM_PROMPT;
     this.#temperature = config.temperature ?? 0.3;
     this.#maxTokens = config.maxTokens ?? 4096;
@@ -281,7 +293,7 @@ export class OpenAIAdapter extends BaseAgentAdapter {
         if (isAbort) lastError = new Error(`LLM call timed out after ${this.#timeoutMs}ms`);
         if (attempt <= this.#maxRetries) {
           await new Promise((resolveDelay) => {
-            setTimeout(resolveDelay, 1000 * 2 ** (attempt - 1));
+            setTimeout(resolveDelay, this.#retryBaseDelayMs * 2 ** (attempt - 1));
           });
         }
       } finally {

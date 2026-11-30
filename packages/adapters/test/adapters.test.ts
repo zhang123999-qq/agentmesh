@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+
 import { ForbiddenError } from '@agentmesh/sdk';
 import type { AgentMeshClient, AuthResult } from '@agentmesh/sdk';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
@@ -15,6 +18,9 @@ import {
 } from '../src/index.js';
 
 import nock from 'nock';
+
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 type Handler = (payload: unknown, envelope?: unknown) => void;
 
@@ -304,7 +310,6 @@ describe('adapter abort / review contract', () => {
 
 describe('OpenAIAdapter', () => {
   let mockClient: MockClient;
-  let adapter: OpenAIAdapter;
   const baseConfig = {
     name: 'openai-agent',
     skills: ['typescript', 'coding'],
@@ -315,8 +320,8 @@ describe('OpenAIAdapter', () => {
 
   beforeEach(() => {
     mockClient = new MockClient();
-    nock.disableNetConnect();
-    nock.enableNetConnect('127.0.0.1');
+    nock.cleanAll();
+    nock.enableNetConnect();
   });
 
   afterEach(() => {
@@ -324,7 +329,12 @@ describe('OpenAIAdapter', () => {
     nock.enableNetConnect();
   });
 
-  async function createRegisteredAdapter(apiKey = 'test-key'): Promise<OpenAIAdapter> {
+  async function createRegisteredAdapter(
+    apiKey = 'test-key',
+    overrides: Record<string, unknown> = {},
+  ): Promise<{ adapter: OpenAIAdapter; host: string }> {
+    // 固定测试域名，避免 nock 匹配不稳定
+    const testHost = `test-api.openai.com`;
     mockClient.agentIdForRegister = 'openai-agent';
     const adapter = new OpenAIAdapter(
       {
@@ -336,15 +346,16 @@ describe('OpenAIAdapter', () => {
         provider: 'openai',
         apiKey,
         model: 'gpt-4o-mini',
-        baseUrl: 'https://api.openai.com/v1',
+        baseUrl: `https://${testHost}`,
         timeoutMs: 5000,
         maxRetries: 2,
         temperature: 0.3,
+        retryBaseDelayMs: 1,
+        ...overrides,
       },
     );
     await adapter.register();
-    mockClient.agentIdForRegister = undefined;
-    return adapter;
+    return { adapter, host: testHost };
   }
 
   it('validates config: throws on missing apiKey', () => {
@@ -442,7 +453,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('subscribes to task.awarded and triggers execution for assigned tasks', async () => {
-    adapter = await createRegisteredAdapter();
+    const { adapter, host } = await createRegisteredAdapter();
 
     const taskId = 'tsk_openai_1';
     const awardedPayload = {
@@ -454,8 +465,8 @@ describe('OpenAIAdapter', () => {
     };
 
     // Mock LLM response
-    nock('https://api.openai.com')
-      .post('/v1/chat/completions')
+    nock(`https://${host}`)
+      .post('/chat/completions')
       .reply(200, {
         choices: [
           {
@@ -496,23 +507,142 @@ describe('OpenAIAdapter', () => {
   });
 
   it('handles LLM API error and calls task.fail', async () => {
-    // This test verifies the error handling path exists in the adapter code.
-    // The full integration test would require more complex mocking of the SDK client.
-    // For now, verify the adapter has the fail method call path by checking the source.
-    expect(typeof (OpenAIAdapter.prototype as unknown as Record<string, unknown>)['fail']).toBe('function');
+    const { adapter, host } = await createRegisteredAdapter();
+
+    const taskId = 'tsk_fail_500';
+    const awardedPayload = {
+      taskId,
+      awardeeId: adapter.agentId,
+      awardedBy: 'admin',
+      exploration: false,
+      strategy: 'auto',
+    };
+
+    nock(`https://${host}`)
+      .post('/chat/completions')
+      .reply(500, { error: { message: 'Internal Server Error' } });
+
+    mockClient.calls.length = 0;
+    mockClient.emit('task.awarded', awardedPayload);
+
+    // wait for retries (maxRetries=2, baseDelay=1ms → ~3ms total)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const failCalls = mockClient.calls.filter((c) => c.method === 'fail');
+    expect(failCalls.length).toBe(1);
+    expect(failCalls[0]!.params).toMatchObject({ taskId });
+    expect(typeof (failCalls[0]!.params as Record<string, unknown>).reason).toBe('string');
+    expect((failCalls[0]!.params as Record<string, unknown>).reason).toContain('LLM API error');
   });
 
   it('retries on transient network errors (maxRetries times)', async () => {
-    // This test verifies the retry configuration is accepted.
-    // Full integration test requires more complex mocking.
-    adapter = await createRegisteredAdapter('retry-key');
-    expect(adapter).toBeDefined();
-    // Verify retry config is accepted by checking the adapter constructs successfully
-    expect(adapter.provider).toBe('openai');
+    const { adapter, host } = await createRegisteredAdapter('retry-key');
+
+    const taskId = 'tsk_retry';
+    const awardedPayload = {
+      taskId,
+      awardeeId: adapter.agentId,
+      awardedBy: 'admin',
+      exploration: false,
+      strategy: 'auto',
+    };
+
+    // First call fails with 502, second succeeds
+    nock(`https://${host}`)
+      .post('/chat/completions')
+      .reply(502, { error: { message: 'Bad Gateway' } })
+      .post('/chat/completions')
+      .reply(200, {
+        choices: [{ message: { role: 'assistant', content: 'OK after retry' }, finish_reason: 'stop' }],
+      });
+
+    mockClient.calls.length = 0;
+    mockClient.emit('task.awarded', awardedPayload);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
+    expect(completeCalls.length).toBe(1);
+    expect(nock.pendingMocks()).toHaveLength(0);
+  });
+
+  it('writes artifact file when artifactDir is configured', async () => {
+    const tmpDir = resolve(tmpdir(), 'agentmesh-test-artifacts-' + Date.now());
+    const { adapter, host } = await createRegisteredAdapter('artifact-key', { artifactDir: tmpDir });
+
+    const taskId = 'tsk_artifact';
+    const awardedPayload = {
+      taskId,
+      awardeeId: adapter.agentId,
+      awardedBy: 'admin',
+      exploration: false,
+      strategy: 'auto',
+    };
+
+    nock(`https://${host}`)
+      .post('/chat/completions')
+      .reply(200, {
+        choices: [{ message: { role: 'assistant', content: 'FILE CONTENT FOR TEST' }, finish_reason: 'stop' }],
+      });
+
+    mockClient.calls.length = 0;
+    mockClient.emit('task.awarded', awardedPayload);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
+    expect(completeCalls.length).toBe(1);
+
+    const firstCall = completeCalls[0];
+    expect(firstCall).toBeDefined();
+
+    const artifacts = (completeCalls[0]!.params as Record<string, unknown>).artifacts as string[];
+    expect(artifacts.length).toBe(1);
+    expect(artifacts[0]).toContain('file://');
+
+    const filePath = artifacts[0]!.replace('file://', '');
+    const { readFileSync } = await import('node:fs');
+    const content = readFileSync(filePath, 'utf8');
+    expect(content).toBe('FILE CONTENT FOR TEST');
+  });
+
+  it('aborts completion when task is cancelled during execution', async () => {
+    const { adapter, host } = await createRegisteredAdapter();
+
+    const taskId = 'tsk_cancelled';
+    const awardedPayload = {
+      taskId,
+      awardeeId: adapter.agentId,
+      awardedBy: 'admin',
+      exploration: false,
+      strategy: 'auto',
+    };
+
+    // Delay LLM response to allow cancellation
+    nock(`https://${host}`)
+      .post('/chat/completions')
+      .delay(200)
+      .reply(200, {
+        choices: [{ message: { role: 'assistant', content: 'Should not complete' }, finish_reason: 'stop' }],
+      });
+
+    mockClient.calls.length = 0;
+    mockClient.emit('task.awarded', awardedPayload);
+
+    // Wait a bit, then cancel
+    await delay(50);
+    mockClient.emit('task.cancelled', { taskId, reason: 'user cancelled', cancelledBy: 'admin' });
+
+    // Wait for the delayed fetch to fail/return
+    await delay(300);
+
+    const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
+    // Should NOT have completed due to cancellation
+    expect(completeCalls.length).toBe(0);
   });
 
   it('does not execute task if awardeeId does not match', async () => {
-    adapter = await createRegisteredAdapter();
+    const { adapter: _adapter, host } = await createRegisteredAdapter();
 
     const awardedPayload = {
       taskId: 'tsk_other',
@@ -521,6 +651,12 @@ describe('OpenAIAdapter', () => {
       exploration: false,
       strategy: 'auto',
     };
+
+    nock(`https://${host}`)
+      .post('/chat/completions')
+      .reply(200, {
+        choices: [{ message: { role: 'assistant', content: 'Should not be called' }, finish_reason: 'stop' }],
+      });
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
@@ -532,7 +668,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('properly builds prompt with task details', async () => {
-    adapter = await createRegisteredAdapter();
+    const { adapter, host } = await createRegisteredAdapter();
 
     const taskId = 'tsk_prompt';
     const awardedPayload = {
@@ -544,8 +680,8 @@ describe('OpenAIAdapter', () => {
     };
 
     let capturedPrompt = '';
-    nock('https://api.openai.com')
-      .post('/v1/chat/completions', (body: { messages: Array<{ role: string; content: string }> }) => {
+    nock(`https://${host}`)
+      .post('/chat/completions', (body: { messages: Array<{ role: string; content: string }> }) => {
         // Verify the prompt was built correctly by checking the messages sent
         const messages = body.messages;
         const userMessage = messages.find((m) => m.role === 'user')?.content ?? '';
