@@ -41,6 +41,7 @@ const DOMAIN_ONLY_TYPES: string[] = [
   'task.status.changed',
   'task.bid.placed',
   'task.progress.reported',
+  'task.compaction.completed',
 ];
 
 const formatTime = (ts: number) => new Date(ts).toLocaleString();
@@ -124,14 +125,9 @@ export default function EventsPage() {
     try {
       if (auditMode) {
         // Call system.subscribe with includeDomainEvents: true
-        await client.sendRaw({
-          jsonrpc: '2.0',
-          id: Date.now(),
-          method: 'system.subscribe',
-          params: {
-            includeDomainEvents: true,
-            types: filterType ? [filterType] : undefined,
-          },
+        await client.subscribeSystem({
+          includeDomainEvents: true,
+          types: filterType ? [filterType] : undefined,
         });
       }
       // Subscribe to notification events

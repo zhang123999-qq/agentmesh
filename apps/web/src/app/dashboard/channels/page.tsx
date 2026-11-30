@@ -231,6 +231,30 @@ export default function ChannelsPage() {
                     <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 4 }}>
                       {channel.joined ? '✓ 已加入' : '未加入'}
                     </div>
+                    {!channel.joined && (
+                      <button
+                        className="btn btn-primary"
+                        style={{ marginTop: 8, fontSize: 11, padding: '4px 8px' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          _handleJoinChannel(channel.channelId);
+                        }}
+                      >
+                        加入
+                      </button>
+                    )}
+                    {channel.joined && channel.channelId !== selectedChannel?.channelId && (
+                      <button
+                        className="btn btn-ghost"
+                        style={{ marginTop: 8, fontSize: 11, padding: '4px 8px' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          _handleLeaveChannel(channel.channelId);
+                        }}
+                      >
+                        离开
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

@@ -233,9 +233,11 @@ const executeCasAction = async (
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             note: (params.note as string) || undefined,
-            artifacts: (params.artifacts as string[])
-              ? (params.artifacts as string).split(',').map((s) => s.trim()).filter(Boolean)
-              : undefined,
+            artifacts: Array.isArray(params.artifacts)
+              ? params.artifacts
+              : (params.artifacts as string)
+                  ? (params.artifacts as string).split(',').map((s) => s.trim()).filter(Boolean)
+                  : undefined,
           });
           break;
         case 'fail':
