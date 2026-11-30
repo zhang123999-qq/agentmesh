@@ -21,6 +21,7 @@
     "audit": "npm audit --audit-level=high",
     "coverage": "npm run pretest && node scripts/coverage.mjs",
     "demo": "npm run build && npm run demo -w @agentmesh/mock-agents",
+    "demo:real": "npm run build && npm run demo:real -w @agentmesh/mock-agents",
     "drill:restore": "npm run build && node scripts/production-restore-drill.mjs",
     "verify:docker": "npm run build && node docker/verify-local.mjs",
     "clean": "npm run clean --workspaces --if-present"

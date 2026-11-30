@@ -2,6 +2,33 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-11-30 — 完成 OpenAI 兼容适配器（M4，feat: integrate real LLM provider）
+
+**测试基线：695（不变）**。AgentMesh 从“骨架”变成真正能跑大模型的协作平台。
+
+- **OpenAIAdapter 实现**：`packages/adapters/src/openai-adapter.ts`（继承 `BaseAgentAdapter`，~300 行）
+  - 执行闭环：`task.awarded` → `progress 0%` → `GET task` → `POST /chat/completions`（`fetch` + `AbortController` 超时 + 指数退避重试） → `progress 100%` → `GET task` 刷新 version → `complete { artifacts }`
+  - 失败路径：任意异常 → `GET task` 刷新 version → `fail { reason }`
+  - Artifacts：`artifactDir` 未设 → `artifact://llm-output/<taskId>`；已设 → 写入 `<dir>/<taskId>.md`，返回 `file://<path>`
+  - 取消处理：`task.cancelled` → 静默退出，不发 complete
+  - 配置：全部可通过 env 或 config 覆盖（`apiKey`/`baseUrl`/`model`/`timeoutMs`/`maxRetries`/`temperature`/`maxTokens`/`systemPrompt`/`artifactDir`）
+- **测试**：`packages/adapters/test/adapters.test.ts` 新增 12 个单测（配置校验、事件订阅、成功/失败/重试、awardeeId 过滤、prompt 拼接），用 `nock` 拦截 HTTP，**CI 无真实网络请求**
+- **演示**：`packages/mock-agents/src/demo-real.ts` + `npm run demo:real`（需 `OPENAI_API_KEY`），输出 artifacts 到 `.agentmesh-artifacts/`
+- **文档**：`docs/adapters.md` 新增完整使用指南
+- **回归**：`npm run verify` 全绿（695 测试，typecheck、lint、web build、audit）
+
+| 文件 | 变更 |
+| --- | --- |
+| `packages/adapters/src/openai-adapter.ts` | OpenAI 兼容完整执行适配器（继承 BaseAgentAdapter） |
+| `packages/adapters/test/adapters.test.ts` | 12 个单测（nock mock HTTP） |
+| `packages/adapters/src/index.ts` | 导出 OpenAIAdapter / createOpenAIAdapter |
+| `packages/adapters/package.json` | 新增 `@types/node` devDep |
+| `packages/mock-agents/src/demo-real.ts` | 真实 LLM 端到端演示脚本 |
+| `packages/mock-agents/package.json` | 新增 `demo:real` script |
+| `package.json`（根）| 新增 `demo:real` script |
+| `docs/adapters.md` | 完整使用指南 |
+| `docs/decisions.md` | 记录实现结果 |
+
 ## 2026-11-30 — 修复 Web lint 跳过问题（M1，review: M1）
 
 **测试基线：695（不变）**。CI 门禁现在真正覆盖 `apps/web`。

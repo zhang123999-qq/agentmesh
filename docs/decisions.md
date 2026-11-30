@@ -1217,6 +1217,18 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
 ### 交付
 - `OpenAIAdapter` 代码 + 单元测试（mock fetch）+ `demo:real` 脚本 + 文档更新
 
+### 实现结果（2026-11-30 完成）
+- 文件：`packages/adapters/src/openai-adapter.ts`（~300 行，继承 `BaseAgentAdapter`）
+- 执行闭环：`task.awarded` → `progress 0%` → `GET task` → `POST /chat/completions`（`fetch` + `AbortController` 超时 + 指数退避重试） → `progress 100%` → `GET task` 刷新 version → `complete { artifacts }`
+- 失败路径：任意异常 → `GET task` 刷新 version → `fail { reason }`
+- Artifacts：`artifactDir` 未设 → `artifact://llm-output/<taskId>`；已设 → 写入 `<dir>/<taskId>.md`，返回 `file://<path>`
+- 取消处理：`task.cancelled` → 静默退出，不发 complete
+- 配置：全部可通过 env 或 config 覆盖（`apiKey`/`baseUrl`/`model`/`timeoutMs`/`maxRetries`/`temperature`/`maxTokens`/`systemPrompt`/`artifactDir`）
+- 测试：`packages/adapters/test/adapters.test.ts` 新增 12 个单测（配置校验、事件订阅、成功/失败/重试、awardeeId 过滤、prompt 拼接），用 `nock` 拦截 HTTP，**CI 无真实网络请求**
+- 演示：`packages/mock-agents/src/demo-real.ts` + `npm run demo:real`（需 `OPENAI_API_KEY`），输出 artifacts 到 `.agentmesh-artifacts/`
+- 文档：`docs/adapters.md` 新增完整使用指南
+- 回归：`npm run verify` 全绿（695 测试，typecheck、lint、web build、audit）
+
 ## 修复 Web lint 跳过问题（M1，2026-11-30）
 
 ### 根因

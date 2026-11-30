@@ -23,6 +23,7 @@
     "lint": "eslint src test",
     "test": "vitest run",
     "demo": "node dist/demo.js",
+    "demo:real": "node dist/demo-real.js",
     "clean": "rm -rf dist"
   },
   "dependencies": {
