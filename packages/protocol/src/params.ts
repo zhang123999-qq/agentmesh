@@ -161,3 +161,18 @@ export const workspaceDisableResultSchema = z.object({
   workspaceId: z.string().min(1),
 });
 export type WorkspaceDisableResult = z.infer<typeof workspaceDisableResultSchema>;
+
+export const workspaceListResultSchema = z.object({
+  workspaces: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      createdAt: z.number().int().nonnegative(),
+      maxAgents: z.number().int().positive(),
+      disabledAt: z.number().int().nonnegative().nullable(),
+      inviteCode: z.string().nullable(),
+      inviteExpiresAt: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+});
+export type WorkspaceListResult = z.infer<typeof workspaceListResultSchema>;

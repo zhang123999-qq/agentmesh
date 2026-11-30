@@ -11,6 +11,7 @@ const navigation = [
   { href: '/dashboard/channels', label: '频道', icon: '💬' },
   { href: '/dashboard/tasks', label: '任务', icon: '📋' },
   { href: '/dashboard/events', label: '事件流', icon: '📡' },
+  { href: '/dashboard/workspaces', label: '租户', icon: '🏢' },
 ];
 
 export default function DashboardLayout({

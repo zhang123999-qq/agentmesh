@@ -1241,3 +1241,28 @@ Error: Failed to patch ESLint because the calling module was not recognized.
 - `@next/eslint-plugin-next@15.5.29` 的 `flatConfig.recommended` 足以覆盖 Next.js 核心规则（含 `react-hooks`、`jsx-a11y` 的关键子集）
 - 未来若需完整 React/JSX A11y 规则，可在 `nextPlugin.flatConfig` 基础上追加，但当前最小配置已达“零报错、零警告、CI 门禁生效”
 
+## Web 多租户管理界面（2026-12-01）
+
+### 实现前必须先答的 3 个决策
+
+1. **角色登录：Web 端是否需要支持 `workspace_admin` 登录**
+   - **选择：支持**。
+   - 理由：当前 Web 端仅支持平台 admin 登录，租户管理员无法直接登录 Web 控制台，只能通过 CLI/SDK 操作。支持 `workspace_admin` 登录可让租户管理员在 Web 端管理自己租户内的资源。
+   - 实现：登录页区分“平台管理”和“租户管理”入口；登录后根据角色导向不同仪表盘。
+
+2. **租户切换：平台 admin 是否提供全局“租户切换”下拉菜单**
+   - **选择：提供**。
+   - 理由：平台 admin 需要在多个租户间快速切换以进行跨租户管理和审计。
+   - 实现：导航栏添加“租户切换”下拉菜单，切换时更新 `X-Workspace-Id` 请求头并刷新页面数据（或重新获取 token）。利用现有的 `agent.authenticate` 支持跨租户认证。
+
+3. **创建租户 UI：创建租户成功后，如何展示一次性邀请码（inviteCode）**
+   - **选择：弹窗展示，支持一键复制**。
+   - 理由：邀请码仅返回一次，遗失后不可恢复，必须醒目展示并便于复制。
+   - 实现：`workspace.create` 成功后弹出模态框，显示 `inviteCode` 和过期时间 `inviteExpiresAt`，提供“复制”按钮，关闭后不可再次查看。
+
+### 实现约束
+- 新增路由 `/dashboard/workspaces`（仅平台 admin 可见）。
+- 登录页新增“租户管理”登录入口，调用 `agent.authenticate` 时携带 `workspaceId` 或通过邀请码自动关联。
+- SDK 复用现有的 `workspace.create/list/disable` 方法。
+- 导航栏区分“平台管理”和“租户管理”菜单，平台 admin 看到两个分组，租户管理员仅见租户管理分组。
+

@@ -39,6 +39,7 @@ import {
   type WorkspaceCreateResult,
   type WorkspaceDisableParams,
   type WorkspaceDisableResult,
+  type WorkspaceListResult,
 } from '@agentmesh/protocol';
 import type { SystemSubscribeParams } from './types.js';
 
@@ -480,7 +481,7 @@ export class AgentMeshClient {
   }
 
   /** List tenants (platform admin only, US-025). */
-  listWorkspaces(): Promise<{ workspaces: WorkspaceCreateResult['workspace'][] }> {
+  listWorkspaces(): Promise<WorkspaceListResult> {
     return this.#request(METHODS.workspace.list, {});
   }
 

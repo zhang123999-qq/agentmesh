@@ -94,6 +94,8 @@ export function registerWorkspaceModule(
           createdAt: ws.createdAt,
           maxAgents: ws.maxAgents,
           disabledAt: ws.disabledAt,
+          inviteCode: ws.inviteCode,
+          inviteExpiresAt: ws.inviteExpiresAt,
         })),
       };
     },
