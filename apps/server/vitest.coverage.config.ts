@@ -21,5 +21,12 @@ export default defineConfig({
   },
   test: {
     include: ['test/**/*.test.ts'],
+    coverage: {
+      thresholds: {
+        lines: 86,
+        branches: 77,
+        functions: 86,
+      },
+    },
   },
 });

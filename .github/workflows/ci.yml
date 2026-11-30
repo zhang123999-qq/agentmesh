@@ -64,11 +64,9 @@ jobs:
           if-no-files-found: ignore
 
   coverage:
-    name: coverage (advisory)
-    # Measurement only — no thresholds yet (docs/decisions.md「覆盖率度量」).
-    # Kept out of `verify` so it never slows the required gate; promote to
-    # required once per-package floors are set from a stable baseline.
-    continue-on-error: true
+    name: coverage (required)
+    # Thresholds now enforced (baseline −5pp per package).
+    # Runs in parallel with verify/web-e2e; blocks PR on failure.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

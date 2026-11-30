@@ -14,6 +14,13 @@ export default defineConfig({
     environment: 'node',
     include: ['test/**/*.test.ts'],
     exclude: ['e2e/**', 'node_modules/**', '.next/**'],
+    coverage: {
+      thresholds: {
+        lines: 84,
+        branches: 72,
+        functions: 70,
+      },
+    },
   },
   resolve: {
     alias: {

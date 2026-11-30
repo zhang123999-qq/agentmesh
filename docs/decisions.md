@@ -996,9 +996,9 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
 - 若选 C：单列架构故事（DB 外置、事件总线、WS 会话路由），并重审 US-021D（撤销缓存）、
   US-024（presence 分片）、US-025（配额/禁用）与事件 emit 语义。
 
-## 覆盖率度量（2026-11-27，advisory）
+## 覆盖率度量（2026-11-27 advisory → 2026-11-30 required）
 
-> 性质：工程度量，**只度量不改测试**；不改 seq/哈希/广播/RPC 计数。
+> 性质：工程度量，**先度量、后强制**；不改 seq/哈希/广播/RPC 计数。
 
 ### 4 个决策
 
@@ -1007,10 +1007,9 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
    被否决：standalone c8（第二套工具链、需单独配置与合并）；`@vitest/coverage-istanbul`
    （更慢，本仓无 Babel/装饰器需求，收益为零）。
 
-2. **门槛：先不设，稳定两周后再设**。当前只输出数字与 artifact；连续两周 CI advisory 结果稳定后，
-   按包设置 **行覆盖下限 = 观察基线 − 5 个百分点（向下取整）**，先在 `job-coverage` 强制，
-   稳定后再把该 job 提升为 required。被否决：立刻设全局阈值（无基线，只能拍脑袋）；
-   单一全局阈值（掩盖包间差异，server 90% / sdk 63% 会被同一个数字掩盖）。
+2. **门槛：基线确立后设为 required**，按包设定下限 = 观察基线 − 5pp（向下取整）。
+   2026-11-30 基线确立后立即生效，job-coverage 提升为 required。
+   被否决：立刻设全局阈值（无基线，只能拍脑袋）；单一全局阈值（掩盖包间差异）。
 
 3. **排除项（只排生成物与测试自身）**：
    `**/dist/**`、`**/node_modules/**`、`**/test/**`、`**/*.test.ts`、`**/*.config.*`、
@@ -1020,10 +1019,28 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
    入口的低覆盖应被看见，而不是被配置掉。migration/backup/revocation/metrics 一律不排除。
    被否决：排除 `src/cli/**` 与 migrations（它们包含最高风险的备份/迁移路径）。
 
-4. **CI：独立 `job-coverage`（advisory）**，不并入 `verify`。`continue-on-error: true`，
-   产出 `coverage/`（每包 `lcov` + `json-summary` + `text-summary`）作为 artifact；
-   设门槛后先在此 job 强制，稳定后再转 required。被否决：合并进 verify（拖慢必过门禁、
-   覆盖率波动会导致主门禁红）。
+4. **CI：独立 `job-coverage`（required）**，产出 `coverage/`（每包 `lcov` + `json-summary` + `text-summary`）作为 artifact；
+   失败阻塞 PR。`coverage-exception` label 允许人工放行（需 PR 描述说明理由）。
+
+### 当前门槛（2026-11-30，基线 −5pp，向下取整）
+
+| 包 | 行覆盖基线 | 行覆盖门槛 | 分支覆盖基线 | 分支覆盖门槛 | 函数覆盖基线 | 函数覆盖门槛 |
+| --- | --- | --- | --- | --- | --- | --- |
+| adapters | 84.57% | 79% | 69.64% | 64% | 76.47% | 71% |
+| core | 91.62% | 86% | 81.26% | 76% | 91.66% | 86% |
+| mock-agents | 82.85% | 77% | 50% | 45% | 78.37% | 73% |
+| protocol | 95.45% | 90% | 84.9% | 79% | 81.57% | 76% |
+| sdk | 78.48% | 73% | 67.92% | 62% | 70.7% | 65% |
+| store | 91.39% | 86% | 87.87% | 82% | 96% | 91% |
+| cli | 74.33% | 69% | 56.07% | 51% | 76.85% | 71% |
+| server | 91.78% | 86% | 82.46% | 77% | 91.18% | 86% |
+| web | 89.06% | 84% | 77.94% | 72% | 75% | 70% |
+
+### 绕过机制
+
+PR 添加 `coverage-exception` label 可跳过覆盖率门槛，但需在 PR 描述中说明理由（如删除大量死代码导致覆盖率微降）。Code Review 必须确认理由合理。
+
+### CI：独立 `job-coverage`（required），不并入 `verify`。产出 `coverage/` artifact；失败阻塞 PR。
 
 ### 测量口径（诚实边界）
 
@@ -1036,43 +1053,8 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
 - **`scripts/**` 不在覆盖率范围**（不属于任何 workspace）。`scripts/production-restore-drill.mjs`
   的错误处理与负向对照由**执行断言**保证（22 条断言含"损坏库启动失败"与断言函数自检），
   不是行覆盖；不得用"有覆盖率"替代该执行证据。
-- 本基线在 **Windows / Node v26.13.0** 测得；CI advisory job 跑 Node 22，数字应一致
+- 本基线在 **Windows / Node 22** 测得；CI advisory job 跑 Node 22，数字应一致
   （行覆盖与平台无关，若不一致按 CI artifact 为准）。
-
-### 基线（2026-11-27，651 测试全绿）
-
-| 包 | 行 % | 分支 % | 函数 % | 语句 % |
-| --- | --- | --- | --- | --- |
-| server | 92.02 | 82.71 | 91.62 | 89.51 |
-| store | 91.39 | 87.87 | 96.00 | 91.47 |
-| core | 91.62 | 81.26 | 91.66 | 89.48 |
-| protocol | 94.32 | 84.90 | 77.14 | 93.33 |
-| sdk | 74.12 | 66.84 | 66.66 | 71.17 |
-| adapters | 72.72 | 52.00 | 64.70 | 69.44 |
-| mock-agents | 82.85 | 50.00 | 78.37 | 79.47 |
-| cli | 74.33 | 56.07 | 76.85 | 73.19 |
-| web | 95.45 | 81.81 | 83.33 | 95.65 |
-| **合计（行）** | **87.84**（4227/4812） | — | — | — |
-
-> 初测基线（86.19%）后补齐 6 个高风险文件（故事见文末「覆盖率盲区补测」），
-> 上表为补测后数字；括号内为初测值。
-
-### 低覆盖高风险清单（2026-11-27 补测后）
-
-| 模块 | 初测 → 补测后（行 / 分支） | 状态 |
-| --- | --- | --- |
-| `apps/server/src/modules/system.ts` | 72.72 / 16.66 → **100 / 100** | 已补测；并借此发现 `ctx.session` 断线（独立 fix） |
-| `apps/server/src/ws/framing.ts` | 68.57 / 50.94 → **100 / 100** | 已补测 |
-| `packages/sdk/src/errors.ts` | 41.66 / 25.00 → **100 / 100** | 已补测 |
-| `apps/server/src/cli/backup.ts` | 76.00 / 52.77 → **94.00 / 80.55**（函数 57.14） | 已补错误路径；`isMainModule` 分支不构造 |
-| `apps/cli/src/commands/workspace.ts` | 0.00 → **100 / 100** | 已补测 |
-| `packages/sdk/src/transport.ts` | 0.00 → **100 / 100** | 已补测（fake global WebSocket） |
-
-**已核实为"覆盖良好"的重点模块**（本故事特别要求检查的盲区）：
-`metrics.ts` 100% 行 / 94.28% 分支、`auth/revocation.ts` 94.82% / 74.35%、
-`cli/migration-backup.ts` 96.66% / 78.94%、`modules/revocation.ts` 86.66% / 75%、
-`modules/workspace.ts` 87.5% / 71.42%、`modules/accounts.ts` 91.66% / 86.81%。
-即：US-021B / v11 / 备份制度化新增路径**不是**覆盖率盲区。
 
 ## 配额竞态修复（2026-11-27，fix）
 

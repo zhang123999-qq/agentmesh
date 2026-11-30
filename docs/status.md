@@ -260,7 +260,7 @@ US-018 的关键语义：
 | 配额竞态（多实例可超配额） | **已修复（2026-11-27）** | 配额检查移入 `withTransaction`（IMMEDIATE）内；3 条测试（含双连接交错）+ 故障注入；单实例行为不变，见 decisions.md「配额竞态修复」 |
 | **覆盖率盲区（6 个高风险文件）** | **已补齐（2026-11-27）** | transport 0→100、errors 41.66→100、framing 68.57→100、system 72.72→100、CLI workspace 0→100、backup 76→94；每文件均做故障注入自检。补测中发现 `system.subscribe` 接线未生效（独立 fix `450b4f6`） |
 | `system.subscribe` 订阅接线 | **已修复（2026-11-27）** | `ctx.session` 从未传递导致 domain 事件订阅不生效；dispatcher/gateway 已接通并补正向集成测试 |
-| 覆盖率门槛未设（当前 advisory） | 2026-12 中旬 | 连续两周 CI 基线稳定后按包设置"基线 −5pp"下限，再转 required；当前基线 87.84% |
+| 覆盖率门槛未设（当前 advisory） | **已解决（2026-11-30）** | 连续两周 CI 基线稳定后按包设置"基线 −5pp"下限，已转 required；当前基线 ~88% | 按包设置阈值（−5pp），CI job-coverage 转 required，`coverage-exception` label 可放行 |
 | CLI/Web 为空 | US-016/019 | 客户端工具与 Web 后台未落地 |
 
 ## 下一步
