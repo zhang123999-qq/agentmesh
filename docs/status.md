@@ -256,6 +256,7 @@ US-018 的关键语义：
 | SQLite 明文（US-021F 复核：仍不做，复审条件已记） | US-022+ | 依赖 OS/卷加密；**2026-11-27 决策：对外 SaaS 采用方案 A 卷加密 + KMS（部署级，无代码），SQLCipher 单列 US-026 候选** |
 | 单实例边界（**已声明，2026-11-27**） | **决策完成** | 四定时器 / presence / WS 广播均在进程内；多实例会丢实时消息。容量估算与扩容决策树见 operations.md；高可用需方案 B/C（单列故事） |
 | 无每租户限流（`maxAgents` 只是数量上限） | 对外 SaaS 前 | 单实例下无资源隔离，租户突发会拖累全体；按 workspaceId 分桶的限流需单列故事（workspaceId 不进指标 label） |
+| Web lint 被跳过（`eslint.config.mjs` 补丁问题） | **已修复（2026-11-30）** | web 包从未被 lint 检查；潜在代码风格/类型问题未被捕获 | 改用 `@next/eslint-plugin-next` flatConfig，`eslint src` 全绿，`verify` 门禁生效 |
 | 配额竞态（多实例可超配额） | **已修复（2026-11-27）** | 配额检查移入 `withTransaction`（IMMEDIATE）内；3 条测试（含双连接交错）+ 故障注入；单实例行为不变，见 decisions.md「配额竞态修复」 |
 | **覆盖率盲区（6 个高风险文件）** | **已补齐（2026-11-27）** | transport 0→100、errors 41.66→100、framing 68.57→100、system 72.72→100、CLI workspace 0→100、backup 76→94；每文件均做故障注入自检。补测中发现 `system.subscribe` 接线未生效（独立 fix `450b4f6`） |
 | `system.subscribe` 订阅接线 | **已修复（2026-11-27）** | `ctx.session` 从未传递导致 domain 事件订阅不生效；dispatcher/gateway 已接通并补正向集成测试 |

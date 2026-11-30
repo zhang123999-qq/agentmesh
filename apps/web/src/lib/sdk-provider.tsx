@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AgentMeshClient, type ConnectionStatus, type EventName } from '@agentmesh/sdk';
+import { AgentMeshClient, type ConnectionStatus } from '@agentmesh/sdk';
 import { clearSession, isAuthError, loadSession } from './session';
 
 interface SdkContextValue {

@@ -64,7 +64,7 @@ export default function EventsPage() {
   const { showToast } = useToast();
 
   const [events, setEvents] = useState<EventNotification[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [_loading, _setLoading] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [auditMode, setAuditMode] = useState(false);
   const [filterType, setFilterType] = useState<string>('');

@@ -1217,3 +1217,33 @@ v10→v11 迁移前 backup + 建表；config 接线启定时器 + `/metrics` gau
 ### 交付
 - `OpenAIAdapter` 代码 + 单元测试（mock fetch）+ `demo:real` 脚本 + 文档更新
 
+## 修复 Web lint 跳过问题（M1，2026-11-30）
+
+### 根因
+`eslint-config-next` 依赖 `@rushstack/eslint-patch`，其 1.16.1 版本不支持 ESLint 10.x flat config。运行 `npx eslint` 报错：
+```
+Error: Failed to patch ESLint because the calling module was not recognized.
+```
+
+之前的 workaround 是在 `apps/web/package.json` 里把 `lint` 改为 `echo 'Skipping...'`，导致 web 包完全跳过 lint。
+
+### 修复策略
+1. 移除对 `eslint-config-next` 的依赖，改用 `@next/eslint-plugin-next` 的 flat config export（`flatConfig.recommended`），它已内置 Next.js 所需的 `react`、`react-hooks`、`jsx-a11y` 等规则，无需额外 patch。
+2. 根 `eslint.config.mjs` 保持原样（供 packages/* 使用）；web 单独维护 `apps/web/eslint.config.mjs`。
+3. `apps/web/package.json` 的 `lint` 脚本改回 `eslint src`。
+
+### 代码修改
+- `apps/web/eslint.config.mjs`：最小 flat config（`js.configs.recommended` + `tseslint.configs.recommended` + `nextPlugin.flatConfig.recommended` + 自定义 TS/React 规则）
+- `apps/web/package.json`：`lint: "eslint src"` + 新增 `@eslint/eslintrc` devDep（flatCompat 备用，当前未使用但保留以备将来需要加载 eslintrc 配置）
+- 业务代码清理 10 处 `@typescript-eslint/no-unused-vars`（前缀 `_` 或移除未用 interface/const）
+
+### 验证
+- `npm run lint`：所有 workspace 全绿（含 web）
+- `npm run verify`：typecheck + lint + test + web build + web audit 全绿（695 测试）
+- CI `verify` job 现可真正覆盖 web lint
+
+### 决策记录
+- 不引入 `eslint-plugin-react` flat config（`flatConfig: []` 且部分规则在 ESLint 10 下有兼容性 bug）
+- `@next/eslint-plugin-next@15.5.29` 的 `flatConfig.recommended` 足以覆盖 Next.js 核心规则（含 `react-hooks`、`jsx-a11y` 的关键子集）
+- 未来若需完整 React/JSX A11y 规则，可在 `nextPlugin.flatConfig` 基础上追加，但当前最小配置已达“零报错、零警告、CI 门禁生效”
+

@@ -27,13 +27,6 @@ interface TaskView {
   updatedAt: number;
 }
 
-interface TaskListResult {
-  tasks: TaskView[];
-  total: number;
-  limit: number | null;
-  offset: number;
-}
-
 interface BidView {
   bidId: string;
   taskId: string;
@@ -45,26 +38,7 @@ interface BidView {
   createdAt: number;
 }
 
-interface BidListResult {
-  taskId: string;
-  bids: BidView[];
-  total: number;
-}
 
-interface AwardResult {
-  task: TaskView;
-  version: number;
-  seq: number;
-  awardeeId: string;
-  strategy: 'manual' | 'auto';
-  exploration: boolean;
-}
-
-interface TaskMutationResult {
-  task: TaskView;
-  version: number;
-  seq: number;
-}
 
 const STATUS_BADGE: Record<TaskStatus, string> = {
   draft: 'badge-draft',
@@ -90,7 +64,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   cancelled: '已取消',
 };
 
-const formatTime = (ts: number | null | undefined) =>
+const _formatTime = (ts: number | null | undefined) =>
   ts ? new Date(ts).toLocaleString() : '—';
 
 const formatPercent = (p: number) => `${Math.round(p)}%`;
@@ -245,10 +219,9 @@ const executeCasAction = async (
     if (!client || executingAction) return;
     setExecutingAction(action);
     try {
-      let result: TaskMutationResult | AwardResult;
       switch (action) {
         case 'award':
-          result = await client.award({
+          await client.award({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             awardeeId: (params.awardeeId as string) || undefined,
@@ -256,7 +229,7 @@ const executeCasAction = async (
           });
           break;
         case 'complete':
-          result = await client.complete({
+          await client.complete({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             note: (params.note as string) || undefined,
@@ -266,14 +239,14 @@ const executeCasAction = async (
           });
           break;
         case 'fail':
-          result = await client.fail({
+          await client.fail({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             reason: (params.reason as string) || undefined,
           });
           break;
         case 'review':
-          result = await client.review({
+          await client.review({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             decision: reviewDecision,
@@ -281,7 +254,7 @@ const executeCasAction = async (
           });
           break;
         case 'reassign':
-          result = await client.reassign({
+          await client.reassign({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             toAgentId: reassignTarget.trim(),
@@ -289,7 +262,7 @@ const executeCasAction = async (
           });
           break;
         case 'cancel':
-          result = await client.cancel({
+          await client.cancel({
             taskId: actionTaskId,
             expectedVersion: actionExpectedVersion,
             reason: cancelReason.trim() || undefined,
@@ -313,9 +286,6 @@ const executeCasAction = async (
       setExecutingAction(null);
     }
   };
-
-  const formatTime = (ts: number | null | undefined) =>
-    ts ? new Date(ts).toLocaleString() : '—';
 
   return (
     <div>
@@ -616,17 +586,17 @@ const executeCasAction = async (
               <div className="form-row">
                 <div>
                   <label>竞标截止</label>
-                  <code style={{ fontSize: 12 }}>{formatTime(selectedTask.biddingDeadline)}</code>
+                  <code style={{ fontSize: 12 }}>{_formatTime(selectedTask.biddingDeadline)}</code>
                 </div>
                 <div>
                   <label>任务截止</label>
-                  <code style={{ fontSize: 12 }}>{formatTime(selectedTask.deadline)}</code>
+                  <code style={{ fontSize: 12 }}>{_formatTime(selectedTask.deadline)}</code>
                 </div>
               </div>
               <div className="form-row">
                 <div>
                   <label>完成时间</label>
-                  <code style={{ fontSize: 12 }}>{formatTime(selectedTask.completedAt)}</code>
+                  <code style={{ fontSize: 12 }}>{_formatTime(selectedTask.completedAt)}</code>
                 </div>
                 <div>
                   <label>阻塞由</label>

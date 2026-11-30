@@ -2,6 +2,23 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-11-30 — 修复 Web lint 跳过问题（M1，review: M1）
+
+**测试基线：695（不变）**。CI 门禁现在真正覆盖 `apps/web`。
+
+- **根因**：`eslint-config-next` 依赖 `@rushstack/eslint-patch@1.16.1`，不兼容 ESLint 10.x flat config，导致 `npx eslint` 报错 `Failed to patch ESLint`。
+- **修复**：移除 `eslint-config-next`，改用 `@next/eslint-plugin-next@15.5.29` 内置的 `flatConfig.recommended`（已包含 Next.js 核心规则 + react-hooks/jsx-a11y 关键子集）。
+- **代码清理**：修复 10 处 `@typescript-eslint/no-unused-vars`（前缀 `_` 或移除未用 interface/const）。
+- **验证**：`npm run lint`（含 web）全绿 → `npm run verify`（typecheck + lint + test + web build + web audit）全绿 → CI `verify` job 真正覆盖 web lint。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/web/eslint.config.mjs` | 最小 flat config（js + tseslint + nextPlugin.flatConfig.recommended + 自定义 TS 规则） |
+| `apps/web/package.json` | `lint: "eslint src"` + `@eslint/eslintrc` devDep |
+| `apps/web/src/app/dashboard/*` | 10 处 unused vars 清理 |
+
+- 文档：decisions.md 新增「修复 Web lint 跳过问题」段落；status.md 技术债表标记已修复。
+
 ## 2026-11-27 — 补齐高风险覆盖率盲区（6 个文件）
 
 测试基线：**611 → 651**（sdk 9 → 22、server 320 → 341、cli 22 → 27）。

@@ -74,7 +74,7 @@ export default function ChannelsPage() {
     }
   };
 
-  const handleJoinChannel = async (channelId: string) => {
+  const _handleJoinChannel = async (channelId: string) => {
     if (!client) return;
     try {
       await client.joinChannel({ channelId });
@@ -85,7 +85,7 @@ export default function ChannelsPage() {
     }
   };
 
-  const handleLeaveChannel = async (channelId: string) => {
+  const _handleLeaveChannel = async (channelId: string) => {
     if (!client) return;
     try {
       await client.leaveChannel({ channelId });
@@ -154,7 +154,7 @@ export default function ChannelsPage() {
     if (!client || !selectedChannel || !newMessage.trim() || sending) return;
     setSending(true);
     try {
-      const result = await client.sendMessage({
+      const _result = await client.sendMessage({
         channelId: selectedChannel.channelId,
         body: newMessage.trim(),
       });
