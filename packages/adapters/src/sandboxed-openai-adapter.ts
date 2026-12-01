@@ -166,8 +166,10 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
 
         // Get latest task version for complete
         const latestTask = await this.#client.getTask({ taskId });
-        const artifacts = [`artifact://sandbox-output/${taskId}`];
-        
+
+        // Read generated files and create artifacts with content
+        const artifacts = await this.#collectArtifacts(tmpDir);
+
         await this.complete(taskId, latestTask.version, {
           note: `Sandbox execution completed successfully. Tests passed.`,
           artifacts,
@@ -267,6 +269,54 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
       }
     }
     throw lastError;
+    }
+
+  /**
+   * Collect generated artifacts from the sandbox directory.
+   * Reads all files and returns them with their content for the complete payload.
+   */
+  async #collectArtifacts(tmpDir: string): Promise<string[]> {
+    const { promises: fs } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+
+    const artifacts: string[] = [];
+    const MAX_TOTAL_SIZE = 1024 * 1024; // 1 MB total limit
+    const MAX_FILE_SIZE = 100 * 1024; // 100 KB per file
+    let totalSize = 0;
+
+    async function collectFiles(dir: string): Promise<void> {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await collectFiles(fullPath);
+        } else if (entry.isFile()) {
+          // Skip large files
+          const stats = await fs.stat(fullPath);
+          if (stats.size > MAX_FILE_SIZE) {
+            console.warn(`[SandboxedOpenAIAdapter] Skipping large file ${entry.name} (${stats.size} bytes > ${MAX_FILE_SIZE})`);
+            continue;
+          }
+
+          const content = await fs.readFile(fullPath, 'utf8');
+          const fileSize = Buffer.byteLength(content, 'utf8');
+
+          // Check total size limit
+          if (totalSize + fileSize > MAX_TOTAL_SIZE) {
+            console.warn(`[SandboxedOpenAIAdapter] Total artifact size limit reached, skipping ${entry.name}`);
+            continue;
+          }
+
+          totalSize += fileSize;
+          const relativePath = relative(tmpDir, join(dir, entry.name));
+          artifacts.push(`data:text/plain;base64,${Buffer.from(content, 'utf8').toString('base64')}`);
+          console.log(`[SandboxedOpenAIAdapter] Collected artifact: ${relativePath} (${fileSize} bytes)`);
+        }
+      }
+    }
+
+    await collectFiles(tmpDir);
+    return artifacts;
   }
 
   #emitError(taskId: string, error: unknown): void {
