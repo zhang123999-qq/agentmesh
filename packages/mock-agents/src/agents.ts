@@ -120,8 +120,8 @@ export class PlannerAgent extends MockAgent {
 }
 
 export class CoderAgent extends MockAgent {
-  constructor(client: AgentMeshClient, options: Omit<MockAgentOptions, 'role' | 'skills'>) {
-    super(client, { ...options, role: 'agent', skills: ['typescript'] });
+  constructor(client: AgentMeshClient, options: Omit<MockAgentOptions, 'role'>) {
+    super(client, { ...options, role: 'agent', skills: options.skills ?? ['typescript'] });
   }
 }
 
