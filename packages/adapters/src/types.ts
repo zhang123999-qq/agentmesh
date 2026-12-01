@@ -66,6 +66,13 @@ export interface PlaceBidInput {
 export interface CompleteOptions {
   readonly note?: string;
   readonly artifacts?: readonly string[];
+  readonly executionLog?: {
+    readonly stdout: string;
+    readonly stderr: string;
+    readonly exitCode: number | null;
+    readonly timedOut: boolean;
+    readonly killed: boolean;
+  };
 }
 
 /**

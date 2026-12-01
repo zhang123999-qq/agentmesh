@@ -209,16 +209,23 @@ export class BaseAgentAdapter implements AgentAdapter {
         expectedVersion,
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.artifacts === undefined ? {} : { artifacts: [...options.artifacts] }),
+        ...(options.executionLog === undefined ? {} : { executionLog: options.executionLog }),
       }),
     );
   }
 
-  async fail(taskId: string, expectedVersion: number, reason?: string): Promise<unknown> {
+  async fail(
+    taskId: string,
+    expectedVersion: number,
+    reason?: string,
+    executionLog?: CompleteOptions['executionLog'],
+  ): Promise<unknown> {
     return this.#guardExecution(taskId, () =>
       this.#client.fail({
         taskId,
         expectedVersion,
         ...(reason === undefined ? {} : { reason }),
+        ...(executionLog === undefined ? {} : { executionLog }),
       }),
     );
   }

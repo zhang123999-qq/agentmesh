@@ -185,6 +185,14 @@ export const taskCompletedPayloadSchema = z.object({
   artifacts: optional(z.array(z.string())),
   note: optional(z.string()),
   at: optional(z.number().int().nonnegative()),
+  /** Sandbox execution log (stdout/stderr), truncated to 10KB max. */
+  executionLog: optional(z.object({
+    stdout: z.string().max(10240),
+    stderr: z.string().max(10240),
+    exitCode: z.number().nullable(),
+    timedOut: z.boolean(),
+    killed: z.boolean(),
+  })),
 });
 export type TaskCompletedPayload = z.infer<typeof taskCompletedPayloadSchema>;
 
@@ -192,6 +200,14 @@ export const taskFailedPayloadSchema = z.object({
   taskId: z.string().min(1),
   reason: optional(z.string()),
   at: optional(z.number().int().nonnegative()),
+  /** Sandbox execution log (stdout/stderr), truncated to 10KB max. */
+  executionLog: optional(z.object({
+    stdout: z.string().max(10240),
+    stderr: z.string().max(10240),
+    exitCode: z.number().nullable(),
+    timedOut: z.boolean(),
+    killed: z.boolean(),
+  })),
 });
 export type TaskFailedPayload = z.infer<typeof taskFailedPayloadSchema>;
 

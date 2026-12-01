@@ -155,7 +155,10 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
           throw new Error(`Test execution timed out after ${this.#executorOptions.timeoutMs}ms`);
         }
         if (result.exitCode !== 0) {
-          throw new Error(`Tests failed with exit code ${result.exitCode}: ${result.stderr || result.stdout}`);
+          throw Object.assign(
+            new Error(`Tests failed with exit code ${result.exitCode}: ${result.stderr || result.stdout}`),
+            { result }
+          );
         }
 
         // Progress: complete
@@ -168,6 +171,13 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
         await this.complete(taskId, latestTask.version, {
           note: `Sandbox execution completed successfully. Tests passed.`,
           artifacts,
+          executionLog: {
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exitCode: result.exitCode,
+            timedOut: result.timedOut,
+            killed: result.killed,
+          },
         });
       } finally {
         // Always cleanup temp directory
@@ -177,7 +187,17 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
       const reason = error instanceof Error ? error.message : String(error);
       try {
         const latestTask = await this.#client.getTask({ taskId });
-        await this.fail(taskId, latestTask.version, reason);
+        // Get the executor result if available (attached to error)
+        const executionLog = error instanceof Error && 'result' in error
+          ? (error as { result?: { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; killed: boolean } }).result
+          : undefined;
+        await this.fail(taskId, latestTask.version, reason, {
+          stdout: executionLog?.stdout || '',
+          stderr: executionLog?.stderr || reason,
+          exitCode: executionLog?.exitCode ?? null,
+          timedOut: executionLog?.timedOut ?? false,
+          killed: executionLog?.killed ?? false,
+        });
       } catch {
         // If fail also fails, the error is logged in base class
         this.#emitError(taskId, error);

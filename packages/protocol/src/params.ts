@@ -19,6 +19,14 @@ const artifactsSchema = z
   .max(MAX_ARTIFACTS)
   .optional();
 
+const executionLogSchema = z.object({
+  stdout: z.string().max(10240),
+  stderr: z.string().max(10240),
+  exitCode: z.number().nullable(),
+  timedOut: z.boolean(),
+  killed: z.boolean(),
+}).optional();
+
 export const taskProgressParamsSchema = z.object({
   taskId: z.string().min(1),
   /** Completion percentage, 0-100. */
@@ -34,6 +42,7 @@ export const taskCompleteParamsSchema = z.object({
   expectedVersion: z.number().int().nonnegative(),
   note: z.string().max(MAX_PROGRESS_NOTE_LENGTH).optional(),
   artifacts: artifactsSchema,
+  executionLog: executionLogSchema,
 });
 export type TaskCompleteParams = z.infer<typeof taskCompleteParamsSchema>;
 
@@ -41,6 +50,7 @@ export const taskFailParamsSchema = z.object({
   taskId: z.string().min(1),
   expectedVersion: z.number().int().nonnegative(),
   reason: z.string().max(MAX_PROGRESS_NOTE_LENGTH).optional(),
+  executionLog: executionLogSchema,
 });
 export type TaskFailParams = z.infer<typeof taskFailParamsSchema>;
 
