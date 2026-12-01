@@ -1292,3 +1292,51 @@ Error: Failed to patch ESLint because the calling module was not recognized.
 - 清理机制：任务结束（完成/失败/超时）后，递归删除临时目录，防止磁盘泄露。
 - 安全：所有路径拼接用 `path.resolve` + `path.relative` 校验，防目录穿越；禁止任意命令，仅允许 `npm test`。
 
+---
+
+## 多 Agent 团队编排（Orchestrator + DAG）
+
+### 1. 拆分机制：LLM 生成 DAG 计划
+- **选择：新增 `OrchestratorAgent`，使用 LLM 接收史诗任务，输出 JSON 格式 DAG 计划。**
+- 实现：`OrchestratorAgent` 继承 `BaseAgentAdapter`，role=admin，接收 `task.awarded` 后自动进度触发 `#decomposeAndPublish`。
+- Prompt：`DEFAULT_EPIC_PROMPT` 要求 LLM 输出 `{subtasks: [{title, description, requiredSkills, budget, dependsOn}]}`
+- 验证：拓扑排序 `topologicalSort` 检测环、保证依赖前置。
+
+### 2. 依赖处理：利用现有 `parentId` + `blockedBy`
+- **选择：子任务发布时设置 `parentId`（指向史诗）和 `blockedBy`（依赖任务 ID 数组）。**
+- 服务端任务状态机：`blockedBy` 非空时任务不可被竞标/授标；所有依赖完成后自动变为可竞标。
+- 史诗任务跟踪：`#pendingEpics` 记录 plan、已发布 taskId 映射、已完成子任务、收集的 artifacts。
+- 完成检测：监听 `task.completed` / `task.failed`，全部子任务完成 → 史诗 `task.complete`；任一失败 → 史诗 `task.fail`。
+- Artifacts 汇总：子任务完成时通过 `task.completed` payload 携带的 artifacts 自动收集到史诗。
+
+### 3. 并发执行：现有竞标机制
+- **选择：多个 Coder Agent 根据技能匹配并行竞标不同子任务。**
+- 实现：`demo:team` 启动 1 个 Orchestrator + 3 个 Coder（不同技能），各自连接 SDK 监听 `task.awarded`。
+- 依赖阻塞生效：如 `Integration Tests` 依赖 `Implement Backend` + `Implement Frontend`，前两者完成前处于不可竞标状态。
+
+### 实现约束
+- 基于现有 26/26 RPC 实现，**不新增协议方法**。
+- `OrchestratorAgent`、`topologicalSort`、`DEFAULT_EPIC_PROMPT` 导出自 `packages/adapters/src/orchestrator-adapter.ts`。
+- `demo:team` 位于 `packages/mock-agents/src/demo-team.ts`，使用 3 个 `CoderAgent`（不同技能）。
+- 单测 10 条：拓扑排序（线性/钻石/环/单节点/独立）、DAGPlan 结构、prompt 占位符替换。
+
+---
+
+## 实时流式日志（Real-time Log Streaming）
+
+### 1. 日志传输方式：`task.progress` 附带 `logLine`
+- **选择：Executor 产生的 stdout/stderr 流，按行拆分，节流后通过 `task.progress` 上报。**
+- 实现：`LocalExecutor` 新增 `onLogLine` 回调，`stdout/stderr` 按 `\n` 切分，批量最多 10 行或 100ms 刷新一次。
+- 协议扩展：`taskProgressParamsSchema` 新增 `logLine?: string`（max 1KB）。
+- Adapter 节流：`BaseAgentAdapter._throttledProgress` 限制 100ms 间隔（最多 10 次/秒）。
+
+### 2. 前端渲染：任务详情页实时追加
+- **选择：Web 端监听 `task.progress.updated`，携带 `logLine` 时追加到终端 UI。**
+- 实现：`TaskDetailPage` 维护 `streamingLogLines`（最多保留 500 行），自动滚动到底部。
+- 色码：stderr=红、error=红、warning=黄、passed=绿、默认灰白。
+
+### 实现约束
+- 严格限制上报频率，防 WS 带宽被打满。
+- 不改动 seq / 哈希 / WS 广播机制。
+- 回归五项门槛全过；CI 全绿。
+
