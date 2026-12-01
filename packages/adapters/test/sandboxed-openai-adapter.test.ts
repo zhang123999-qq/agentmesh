@@ -275,6 +275,141 @@ console.log('second');
   });
 });
 
+describe('Executor Multi-language Support', () => {
+  // Skip Python test if Python/pytest is not available
+  function checkPython(): boolean {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { execSync } = require('node:child_process');
+      execSync('python --version', { stdio: 'ignore' });
+      execSync('pytest --version', { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const hasPython = checkPython();
+
+  // Skip Bash test if not on Linux/macOS (Bash test requires proper Unix-like filesystem)
+  function checkBash(): boolean {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { execSync } = require('node:child_process');
+      // On Windows, even with Git Bash, chmod might not work properly
+      if (process.platform === 'win32') return false;
+      execSync('bash --version', { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const hasBash = checkBash();
+
+  const itIf = (condition: boolean) => condition ? it : it.skip;
+
+  itIf(hasPython)('detects Python strategy and executes pytest', async () => {
+    const { tmpdir: tmpdirFn } = await import('node:os');
+    const { resolve, join } = await import('node:path');
+    const { promises: fs } = await import('node:fs');
+
+    const tmpDir = resolve(tmpdirFn(), 'agentmesh-test-python-' + Date.now());
+    
+    // Create a Python file with a test
+    await fs.mkdir(join(tmpDir, 'src'), { recursive: true });
+    await fs.writeFile(join(tmpDir, 'src', 'calculator.py'), `
+def add(a: int, b: int) -> int:
+    return a + b
+
+def multiply(a: int, b: int) -> int:
+    return a * b
+`, 'utf8');
+    
+    await fs.writeFile(join(tmpDir, 'src', 'test_calculator.py'), `
+import pytest
+from calculator import add, multiply
+
+def test_add():
+    assert add(1, 2) == 3
+    assert add(-1, 1) == 0
+    assert add(0, 0) == 0
+
+def test_multiply():
+    assert multiply(2, 3) == 6
+    assert multiply(-1, 5) == -5
+    assert multiply(0, 100) == 0
+`, 'utf8');
+    
+    // Create a minimal pyproject.toml for pytest
+    await fs.writeFile(join(tmpDir, 'pyproject.toml'), `
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "test-project"
+version = "0.1.0"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["src"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+`, 'utf8');
+
+    const executor = new LocalExecutor({
+      allowedCommands: ['python', 'pytest'],
+      timeoutMs: 30_000,
+      maxOutputBytes: 1024 * 1024,
+    });
+
+    const result = await executor.execute(tmpDir, '', [], {
+      allowedCommands: ['python', 'pytest'],
+      timeoutMs: 30_000,
+      maxOutputBytes: 1024 * 1024,
+    });
+
+    // Cleanup
+    const { rm } = await import('node:fs/promises');
+    await rm(tmpDir, { recursive: true, force: true });
+
+    // The executor should auto-detect Python strategy and run pytest
+    expect(result.allowed).not.toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('passed');
+  });
+
+  itIf(hasBash)('detects Bash strategy and executes bash script', async () => {
+    const { tmpdir: tmpdirFn } = await import('node:os');
+    const { resolve, join } = await import('node:path');
+    const { promises: fs } = await import('node:fs');
+
+    const tmpDir = resolve(tmpdirFn(), 'agentmesh-test-bash-' + Date.now());
+    
+    await fs.writeFile(join(tmpDir, 'script.sh'), '#!/bin/bash\necho "Hello from Bash"\necho "Test passed"', 'utf8');
+    await fs.chmod(join(tmpDir, 'script.sh'), 0o755);
+
+    const executor = new LocalExecutor({
+      allowedCommands: ['bash'],
+      timeoutMs: 10_000,
+      maxOutputBytes: 1024,
+    });
+
+    const result = await executor.execute(tmpDir, '', [], {
+      allowedCommands: ['bash'],
+      timeoutMs: 10_000,
+      maxOutputBytes: 1024,
+    });
+
+    // Cleanup
+    const { rm } = await import('node:fs/promises');
+    await rm(tmpDir, { recursive: true, force: true });
+
+    expect(result.allowed).not.toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Hello from Bash');
+  });
+});
+
 describe('SandboxedOpenAIAdapter', () => {
   let mockClient: MockClient;
 
