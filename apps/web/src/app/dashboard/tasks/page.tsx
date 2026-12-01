@@ -5,6 +5,7 @@ import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useSearchParams } from 'next/navigation';
 import { mapTaskActionError } from '@/lib/admin-errors';
+import TaskDagGraph from '@/components/TaskDagGraph';
 
 type TaskStatus = 'draft' | 'open' | 'bidding' | 'awarded' | 'in_progress' | 'review' | 'done' | 'failed' | 'cancelled';
 
@@ -86,6 +87,7 @@ export default function TasksPage() {
   const [selectedTask, setSelectedTask] = useState<TaskView | null>(null);
   const [bids, setBids] = useState<BidView[]>([]);
   const [showDetail, setShowDetail] = useState(false);
+  const [dagViewTask, setDagViewTask] = useState<TaskView | null>(null);
 
   // Forms state
   const [publishForm, setPublishForm] = useState({
@@ -153,6 +155,19 @@ export default function TasksPage() {
       setBids(bidResult.bids);
     } catch {
       setBids([]);
+    }
+  };
+
+  const handleViewDag = (task: TaskView) => {
+    if (!client) return;
+    // For parent tasks, show their DAG; for child tasks, show their parent's DAG
+    const parentId = task.parentId || task.id;
+    // Find the parent task
+    const parentTask = tasks.find(t => t.id === parentId);
+    if (parentTask) {
+      setDagViewTask(parentTask);
+    } else {
+      setDagViewTask(task);
     }
   };
 
@@ -488,16 +503,30 @@ const executeCasAction = async (
                       </div>
                     </td>
                     <td>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleViewTask(task);
-                        }}
-                        className="btn btn-ghost"
-                        style={{ fontSize: 12, padding: '4px 8px' }}
-                      >
-                        详情
-                      </button>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleViewTask(task);
+                          }}
+                          className="btn btn-ghost"
+                          style={{ fontSize: 12, padding: '4px 8px' }}
+                        >
+                          详情
+                        </button>
+                        {(task.parentId || tasks.some(t => t.parentId === task.id)) && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleViewDag(task);
+                            }}
+                            className="btn btn-ghost"
+                            style={{ fontSize: 12, padding: '4px 8px' }}
+                          >
+                            依赖图
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -976,6 +1005,24 @@ const executeCasAction = async (
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DAG View Modal */}
+      {dagViewTask && (
+        <div className="modal-overlay" onClick={() => setDagViewTask(null)}>
+          <div className="modal" style={{ maxWidth: '900px', maxHeight: '90vh', width: '95%' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h2 className="modal-title">任务依赖图: {dagViewTask.title}</h2>
+              <button onClick={() => setDagViewTask(null)} className="btn btn-ghost">关闭</button>
+            </div>
+            <TaskDagGraph
+              tasks={tasks}
+              parentTaskId={dagViewTask.id}
+              onNodeClick={handleViewTask}
+              className="dag-graph-container"
+            />
           </div>
         </div>
       )}
