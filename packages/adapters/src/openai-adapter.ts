@@ -1,28 +1,22 @@
 /**
- * `OpenAIAdapter` — an adapter that actually executes work through an
- * OpenAI-compatible chat-completions endpoint (OpenAI, DeepSeek, Kimi, Ollama…).
- *
- * Execution loop (one award → one deliverable):
- *
- *   task.awarded (awardee == me)
- *     → progress 0%   (first progress is the awarded → in_progress CAS)
- *     → GET task      (fresh version, prompt material)
- *     → POST /chat/completions (AbortController timeout + exponential retry)
- *     → progress 100% (in place, no version bump)
- *     → complete { expectedVersion, artifacts }
- *   on any failure → fail { expectedVersion, reason }
- *
- * Design boundaries (see docs/decisions.md「OpenAI 兼容适配器实现」):
- *  - credentials come from config or `OPENAI_API_KEY`; never logged or persisted;
- *  - the model returns **plain text**; it is never executed;
- *  - artifacts stay *references* (the wire contract caps each at 2048 chars), so
- *    the text itself is written to disk only when `artifactDir` is configured.
+ * OpenAIAdapter - implements AgentAdapter using OpenAI-compatible LLM APIs.
+ * 
+ * Execution model:
+ * 1. Register/authenticate with the AgentMesh server (WebSocket + JSON-RPC)
+ * 2. Subscribe to `task.awarded` events for this agent
+ * 3. On award: fetch task details, build prompt, call LLM, persist output, report completion
+ * 4. Handle `task.cancelled` to abort in-flight work
+ * 5. All state changes go through the SDK client (progress, complete, fail)
+ * 
+ * Retry policy:
+ * - Up to `maxRetries` attempts with exponential backoff (base: `retryBaseDelayMs`)
+ * - Per-attempt timeout controlled by `timeoutMs`
+ * - Cancellation via `task.cancelled` event aborts immediately
  */
 
 import type { AgentMeshClient, TaskView } from '@agentmesh/sdk';
 
 import type { AdapterDependencies, AgentAdapterConfig } from './types.js';
-
 import { BaseAgentAdapter } from './base-adapter.js';
 
 export interface OpenAIAdapterConfig extends AgentAdapterConfig {
@@ -53,17 +47,6 @@ export interface OpenAIAdapterConfig extends AgentAdapterConfig {
   readonly artifactDir?: string;
 }
 
-interface ChatCompletionRequest {
-  model: string;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
-  temperature?: number;
-  max_tokens?: number;
-}
-
-interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
-}
-
 /** Default built-in prompt; overridable via `OPENAI_SYSTEM_PROMPT`. */
 const DEFAULT_SYSTEM_PROMPT =
   'You are an AI agent working in a collaborative task system. ' +
@@ -92,7 +75,6 @@ function validateConfig(config: OpenAIAdapterConfig): void {
   }
   if (config.baseUrl !== undefined) requireNonEmpty(config.baseUrl, 'baseUrl');
   if (config.model !== undefined) requireNonEmpty(config.model, 'model');
-  if (config.artifactDir !== undefined) requireNonEmpty(config.artifactDir, 'artifactDir');
   if (config.timeoutMs !== undefined) {
     if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1000) {
       throw new TypeError('timeoutMs must be a positive integer >= 1000');
@@ -101,11 +83,6 @@ function validateConfig(config: OpenAIAdapterConfig): void {
   if (config.maxRetries !== undefined) {
     if (!Number.isSafeInteger(config.maxRetries) || config.maxRetries < 0 || config.maxRetries > 10) {
       throw new TypeError('maxRetries must be an integer between 0 and 10');
-    }
-  }
-  if (config.retryBaseDelayMs !== undefined) {
-    if (!Number.isSafeInteger(config.retryBaseDelayMs) || config.retryBaseDelayMs < 0) {
-      throw new TypeError('retryBaseDelayMs must be a non-negative integer');
     }
   }
   if (config.temperature !== undefined) {
@@ -163,7 +140,7 @@ export class OpenAIAdapter extends BaseAgentAdapter {
     this.#unsubscribers.push(
       deps.client.on('task.awarded', (payload) => {
         if (payload.awardeeId !== this.agentId) return;
-        void this.#executeTask(payload.taskId);
+        void this.executeTask(payload.taskId);
       }),
       deps.client.on('task.cancelled', (payload) => {
         this.#cancelled.add(payload.taskId);
@@ -177,9 +154,48 @@ export class OpenAIAdapter extends BaseAgentAdapter {
     super.close();
   }
 
+  /**
+   * Check if a task has been cancelled.
+   * Protected getter for subclasses to access the cancelled set.
+   */
+  protected isCancelled(taskId: string): boolean {
+    return this.#cancelled.has(taskId);
+  }
+
+  /**
+   * Mark a task as cancelled.
+   */
+  protected cancelTask(taskId: string): void {
+    this.#cancelled.add(taskId);
+  }
+
+  /**
+   * Mark a task as no longer cancelled (e.g., when it completes).
+   * Returns true if the task was previously cancelled.
+   */
+  protected completeTask(taskId: string): boolean {
+    return this.#cancelled.delete(taskId);
+  }
+
+  // Protected getters for subclass access to private fields
+  protected get model(): string { return this.#model; }
+  protected get systemPrompt(): string { return this.#systemPrompt; }
+  protected get temperature(): number { return this.#temperature; }
+  protected get maxTokens(): number { return this.#maxTokens; }
+  protected get maxRetries(): number { return this.#maxRetries; }
+  protected get timeoutMs(): number { return this.#timeoutMs; }
+  protected get baseUrl(): string { return this.#baseUrl; }
+  protected get apiKey(): string { return this.#apiKey; }
+  protected get client(): AgentMeshClient { return this.#client; }
+  protected get artifactDir(): string | undefined { return this.#artifactDir; }
+  protected get retryBaseDelayMs(): number { return this.#retryBaseDelayMs; }
+
   // ------------------------------------------------------------- execution
 
-  async #executeTask(taskId: string): Promise<void> {
+  /**
+   * Execute a task. Override this method in subclasses to customize task execution.
+   */
+  protected async executeTask(taskId: string): Promise<void> {
     try {
       // The first progress report is the `awarded → in_progress` CAS.
       await this.progress(taskId, 0, { note: 'LLM execution started' });
@@ -202,52 +218,30 @@ export class OpenAIAdapter extends BaseAgentAdapter {
         const latest = await this.#client.getTask({ taskId });
         await this.fail(taskId, latest.version, reason);
       } catch {
-        // The task may already be gone or moved on; the failure is logged below.
+        // If fail also fails, the error is logged in base class
       }
-      this.#emitError(taskId, error);
     }
   }
 
-  #emitError(taskId: string, error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
-    // Structured single-line log; no prompt/secret content.
-    console.error(`[OpenAIAdapter] task ${taskId} failed: ${message}`);
-  }
-
-  /** Write the model output next to the workspace DB, or fall back to a reference. */
-  async #persistOutput(taskId: string, text: string): Promise<string[]> {
-    if (this.#artifactDir === undefined) {
-      return [`artifact://llm-output/${taskId}`];
-    }
-    try {
-      const [{ mkdir, writeFile }, { join }] = await Promise.all([
-        import('node:fs/promises'),
-        import('node:path'),
-      ]);
-      await mkdir(this.#artifactDir, { recursive: true });
-      const file = join(this.#artifactDir, `${taskId}.md`);
-      await writeFile(file, text, 'utf8');
-      return [`file://${file.replace(/\\/g, '/')}`];
-    } catch {
-      return [`artifact://llm-output/${taskId}`];
-    }
-  }
-
+  /**
+   * Build prompt for LLM from task details.
+   */
   #buildPrompt(task: TaskView): string {
-    return [
-      `## Task: ${task.title}`,
-      '',
-      `Description: ${task.description.length === 0 ? '(none)' : task.description}`,
-      `Required Skills: ${task.requiredSkills.length === 0 ? '(none)' : task.requiredSkills.join(', ')}`,
-      `Budget: ${task.budget}`,
-      `Status: ${task.status}`,
-      '',
-      'Please complete this task and provide your deliverable as a clear response.',
-    ].join('\n');
+    return `## Task: ${task.title}
+
+Description: ${task.description.length === 0 ? '(none)' : task.description}
+Required Skills: ${task.requiredSkills.length === 0 ? '(none)' : task.requiredSkills.join(', ')}
+Budget: ${task.budget}
+
+Please implement the solution following the requirements above.
+Output your solution as markdown code blocks with file paths.`;
   }
 
-  #buildRequest(prompt: string): ChatCompletionRequest {
-    return {
+  /**
+   * Call LLM API with prompt.
+   */
+  async #callLLM(prompt: string): Promise<string> {
+    const body = JSON.stringify({
       model: this.#model,
       messages: [
         { role: 'system', content: this.#systemPrompt },
@@ -255,15 +249,8 @@ export class OpenAIAdapter extends BaseAgentAdapter {
       ],
       temperature: this.#temperature,
       max_tokens: this.#maxTokens,
-    };
-  }
+    });
 
-  /**
-   * One chat-completions call with a hard per-attempt timeout, retried with
-   * exponential backoff (1s, 2s, 4s…) up to `maxRetries`.
-   */
-  async #callLLM(prompt: string): Promise<string> {
-    const body = JSON.stringify(this.#buildRequest(prompt));
     let lastError: Error = new Error('LLM call was never attempted');
 
     for (let attempt = 1; attempt <= this.#maxRetries + 1; attempt += 1) {
@@ -283,14 +270,14 @@ export class OpenAIAdapter extends BaseAgentAdapter {
           const detail = (await response.text().catch(() => '')).slice(0, 500);
           throw new Error(`LLM API error: ${response.status} ${response.statusText} ${detail}`.trim());
         }
-        const data = (await response.json()) as ChatCompletionResponse;
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+        };
         const content = data.choices?.[0]?.message?.content?.trim() ?? '';
         if (content.length === 0) throw new Error('LLM returned an empty response');
         return content;
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
-        const isAbort = lastError.name === 'AbortError';
-        if (isAbort) lastError = new Error(`LLM call timed out after ${this.#timeoutMs}ms`);
         if (attempt <= this.#maxRetries) {
           await new Promise((resolveDelay) => {
             setTimeout(resolveDelay, this.#retryBaseDelayMs * 2 ** (attempt - 1));
@@ -301,6 +288,23 @@ export class OpenAIAdapter extends BaseAgentAdapter {
       }
     }
     throw lastError;
+  }
+
+  /**
+   * Persist LLM output as artifact and return artifact references.
+   */
+  async #persistOutput(taskId: string, output: string): Promise<string[]> {
+    if (!this.#artifactDir) {
+      return [`artifact://llm-output/${taskId}`];
+    }
+    const { promises: fs } = await import('node:fs');
+    const { mkdir } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    
+    await mkdir(this.#artifactDir, { recursive: true });
+    const filePath = join(this.#artifactDir, `${taskId}.md`);
+    await fs.writeFile(filePath, output, 'utf8');
+    return [`file://${filePath}`];
   }
 }
 

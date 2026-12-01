@@ -1266,3 +1266,29 @@ Error: Failed to patch ESLint because the calling module was not recognized.
 - SDK 复用现有的 `workspace.create/list/disable` 方法。
 - 导航栏区分“平台管理”和“租户管理”菜单，平台 admin 看到两个分组，租户管理员仅见租户管理分组。
 
+## Agent 执行沙箱（2026-12-01）
+
+### 实现前必须先答的 3 个决策
+
+1. **沙箱环境：使用 Node.js child_process + os.tmpdir() 临时目录，还是 Docker API？**
+   - **选择：Node.js child_process + os.tmpdir()**。
+   - 理由：MVP 阶段无需 Docker 依赖，部署简单，启动快。Node.js child_process 提供足够的进程隔离（独立 PID、独立工作目录、可限制 CPU/内存/超时）。Docker 留待分布式阶段（方向 3）再引入。
+   - 实现：封装 `Executor` 接口，MVP 实现 `LocalExecutor`，未来可替换为 `DockerExecutor`。
+
+2. **LLM 输出解析规则：如何从 Markdown 中提取多文件？**
+   - **选择：约定格式 ` ```typescript file=src/index.ts ... ``` `**。
+   - 解析器严格要求：必须有语言标识、必须有 `file=` 路径、代码块必须闭合。
+   - 实现：`MarkdownCodeParser` 类，暴露 `parse(markdown: string): FileEntry[]`，返回 `{ path, content }[]`。畸形输入抛出带行号的解析错误。
+
+3. **执行结果上报：成功上报 task.complete，失败上报 task.fail**
+   - **选择：测试通过 → `task.complete`（附带测试输出作为 artifacts）；失败/超时/异常 → `task.fail`（附带截断的 stderr/stdout）。**
+   - 实现：`SandboxedOpenAIAdapter` 继承 `OpenAIAdapter`，重写 `#executeTask`，引入 `Executor` 接口，注入 `LocalExecutor`。
+
+### 实现约束
+- 新增 `Executor` 接口与 `LocalExecutor` 实现（`packages/adapters/src/executor.ts`）。
+- 新增 Markdown 代码解析器 `MarkdownCodeParser`（`packages/adapters/src/markdown-parser.ts`）。
+- 新增 `SandboxedOpenAIAdapter` 继承 `OpenAIAdapter`（`packages/adapters/src/sandboxed-openai-adapter.ts`）。
+- 单测覆盖：Mock LLM 返回多文件 → 目录创建、测试执行、complete 上报；注入超时死循环 → 超时 kill 并 fail。
+- 清理机制：任务结束（完成/失败/超时）后，递归删除临时目录，防止磁盘泄露。
+- 安全：所有路径拼接用 `path.resolve` + `path.relative` 校验，防目录穿越；禁止任意命令，仅允许 `npm test`。
+

@@ -1,0 +1,273 @@
+/**
+ * SandboxedOpenAIAdapter - extends OpenAIAdapter with real code execution capabilities.
+ * 
+ * Execution flow:
+ * 1. Receive task.awarded event
+ * 2. Fetch task details (build prompt from task description, skills, etc.)
+ * 3. Call LLM with prompt requesting code in markdown format
+ * 4. Parse markdown to extract files
+ * 5. Write files to temporary sandbox directory
+ * 6. Execute tests in sandbox (npm test)
+ * 7. On success: write artifacts, report task.complete
+ * 8. On failure/timeout: report task.fail with error details
+ * 9. Cleanup temporary directory
+ */
+
+import type { AgentMeshClient, TaskView } from '@agentmesh/sdk';
+
+import type { AdapterDependencies } from './types.js';
+import { OpenAIAdapter, type OpenAIAdapterConfig } from './openai-adapter.js';
+import { LocalExecutor, createTempTaskDir, cleanupTempDir } from './executor.js';
+import { parseMarkdownCodeBlocks, writeFilesToDir } from './markdown-parser.js';
+
+declare const process: {
+  env: Record<string, string | undefined>;
+};
+
+export interface SandboxedOpenAIAdapterConfig extends OpenAIAdapterConfig {
+  /** Sandbox execution options */
+  readonly executorOptions?: {
+    readonly timeoutMs?: number;
+    readonly maxOutputBytes?: number;
+  };
+  /** Prompt template for code generation tasks */
+  readonly codeGenerationPrompt?: string;
+}
+
+function requireNonEmpty(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new TypeError(`${field} must be a non-empty string`);
+  }
+  return value.trim();
+}
+
+function validateConfig(config: SandboxedOpenAIAdapterConfig): void {
+  if (config.provider !== 'openai') {
+    throw new TypeError("provider must be 'openai'");
+  }
+  if (config.baseUrl !== undefined) requireNonEmpty(config.baseUrl, 'baseUrl');
+  if (config.model !== undefined) requireNonEmpty(config.model, 'model');
+  if (config.timeoutMs !== undefined) {
+    if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1000) {
+      throw new TypeError('timeoutMs must be a positive integer >= 1000');
+    }
+  }
+  if (config.maxRetries !== undefined) {
+    if (!Number.isSafeInteger(config.maxRetries) || config.maxRetries < 0 || config.maxRetries > 10) {
+      throw new TypeError('maxRetries must be an integer between 0 and 10');
+    }
+  }
+  if (config.temperature !== undefined) {
+    if (typeof config.temperature !== 'number' || config.temperature < 0 || config.temperature > 2) {
+      throw new TypeError('temperature must be a number between 0 and 2');
+    }
+  }
+  if (config.maxTokens !== undefined) {
+    if (!Number.isSafeInteger(config.maxTokens) || config.maxTokens < 1) {
+      throw new TypeError('maxTokens must be a positive integer');
+    }
+  }
+}
+
+const DEFAULT_CODE_GEN_PROMPT = 
+  '## Task: {title}\n\n' +
+  'Description: {description}\n' +
+  'Required Skills: {skills}\n' +
+  'Budget: {budget}\n\n' +
+  'Please implement the solution following the requirements above.\n' +
+  'Output your solution as markdown code blocks with file paths.';
+
+export class SandboxedOpenAIAdapter extends OpenAIAdapter {
+  #executor: LocalExecutor;
+  readonly #codeGenPrompt: string;
+  readonly #executorOptions: { timeoutMs: number; maxOutputBytes: number };
+  readonly #client: AgentMeshClient;
+
+  constructor(deps: AdapterDependencies, config: SandboxedOpenAIAdapterConfig) {
+    validateConfig(config);
+    super(deps, config);
+
+    this.#client = deps.client;
+    this.#executorOptions = {
+      timeoutMs: config.executorOptions?.timeoutMs ?? 30_000,
+      maxOutputBytes: config.executorOptions?.maxOutputBytes ?? 1024 * 1024, // 1 MB
+    };
+    this.#executor = new LocalExecutor({
+      timeoutMs: this.#executorOptions.timeoutMs,
+      maxOutputBytes: this.#executorOptions.maxOutputBytes,
+      allowedCommands: ['npm'],
+    });
+    this.#codeGenPrompt = config.codeGenerationPrompt ?? process.env.SANDBOX_CODE_GEN_PROMPT ?? DEFAULT_CODE_GEN_PROMPT;
+  }
+
+  /**
+   * Main execution loop - called when task.awarded event is received.
+   * Overrides the base class executeTask to add sandbox execution.
+   */
+  protected override async executeTask(taskId: string): Promise<void> {
+    try {
+      // First progress report (awarded -> in_progress CAS)
+      await this.progress(taskId, 0, { note: 'Sandbox execution started' });
+
+      // Fetch task details for prompt building
+      const task = await this.#client.getTask({ taskId });
+      const prompt = this.#buildPrompt(task);
+      
+      // Call LLM
+      const output = await this.#callLLM(prompt);
+      
+      // Parse LLM output to extract files
+      const { files, errors } = parseMarkdownCodeBlocks(output);
+      
+      if (errors.length > 0) {
+        const errorMsg = errors.map(e => `${e.code}: ${e.message} (line ${e.line})`).join('; ');
+        throw new Error(`LLM output parsing failed: ${errorMsg}`);
+      }
+      
+      if (files.length === 0) {
+        throw new Error('LLM returned no valid code blocks');
+      }
+
+      // Create temporary directory for this task
+      const tmpDir = await createTempTaskDir(taskId);
+      
+      try {
+        // Write files to sandbox directory
+        await writeFilesToDir(files, tmpDir);
+        
+        // Check if cancelled
+        if (this.isCancelled(taskId)) return;
+
+        // Progress: execution phase
+        await this.progress(taskId, 50, { note: 'Running tests in sandbox' });
+
+        // Execute tests in sandbox
+        const result = await this.#executor.execute(tmpDir, 'npm', ['test'], {
+          timeoutMs: this.#executorOptions.timeoutMs,
+          maxOutputBytes: this.#executorOptions.maxOutputBytes,
+          allowedCommands: ['npm'],
+        });
+
+        // Check if cancelled during execution
+        if (this.isCancelled(taskId)) return;
+
+        if (result.timedOut) {
+          throw new Error(`Test execution timed out after ${this.#executorOptions.timeoutMs}ms`);
+        }
+        if (result.exitCode !== 0) {
+          throw new Error(`Tests failed with exit code ${result.exitCode}: ${result.stderr || result.stdout}`);
+        }
+
+        // Progress: complete
+        await this.progress(taskId, 100, { note: 'Tests passed, completing task' });
+
+        // Get latest task version for complete
+        const latestTask = await this.#client.getTask({ taskId });
+        const artifacts = [`artifact://sandbox-output/${taskId}`];
+        
+        await this.complete(taskId, latestTask.version, {
+          note: `Sandbox execution completed successfully. Tests passed.`,
+          artifacts,
+        });
+      } finally {
+        // Always cleanup temp directory
+        await cleanupTempDir(tmpDir);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      try {
+        const latestTask = await this.#client.getTask({ taskId });
+        await this.fail(taskId, latestTask.version, reason);
+      } catch {
+        // If fail also fails, the error is logged in base class
+        this.#emitError(taskId, error);
+      }
+    }
+  }
+
+  /**
+   * Build prompt for LLM from task details.
+   */
+  #buildPrompt(task: TaskView): string {
+    return this.#codeGenPrompt
+      .replace('{title}', task.title)
+      .replace('{description}', task.description.length === 0 ? '(none)' : task.description)
+      .replace('{skills}', task.requiredSkills.length === 0 ? '(none)' : task.requiredSkills.join(', '))
+      .replace('{budget}', String(task.budget));
+  }
+
+  /**
+   * Call LLM API with prompt.
+   */
+  async #callLLM(prompt: string): Promise<string> {
+    const body = JSON.stringify({
+      model: this.model,
+      messages: [
+        { role: 'system', content: this.systemPrompt },
+        { role: 'user', content: prompt },
+      ],
+      temperature: this.temperature,
+      max_tokens: this.maxTokens,
+    });
+
+    let lastError: Error = new Error('LLM call was never attempted');
+
+    for (let attempt = 1; attempt <= this.maxRetries + 1; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const response = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body,
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const detail = (await response.text().catch(() => '')).slice(0, 500);
+          throw new Error(`LLM API error: ${response.status} ${response.statusText} ${detail}`.trim());
+        }
+        const data = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+        };
+        const content = data.choices?.[0]?.message?.content?.trim() ?? '';
+        if (content.length === 0) throw new Error('LLM returned an empty response');
+        return content;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        if (attempt <= this.maxRetries) {
+          await new Promise((resolveDelay) => {
+            setTimeout(resolveDelay, 1000 * 2 ** (attempt - 1));
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastError;
+  }
+
+  #emitError(taskId: string, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[SandboxedOpenAIAdapter] task ${taskId} failed: ${message}`);
+  }
+
+  override close(): void {
+    super.close();
+    this.#executor = new LocalExecutor({
+      timeoutMs: this.#executorOptions.timeoutMs,
+      maxOutputBytes: this.#executorOptions.maxOutputBytes,
+      allowedCommands: ['npm'],
+    });
+  }
+}
+
+/** Convenience factory that fills in `provider: 'openai'`. */
+export function createSandboxedOpenAIAdapter(
+  deps: AdapterDependencies,
+  config: Omit<SandboxedOpenAIAdapterConfig, 'provider'>,
+): SandboxedOpenAIAdapter {
+  return new SandboxedOpenAIAdapter(deps, { ...config, provider: 'openai' });
+}

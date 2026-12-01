@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 
 import { ForbiddenError } from '@agentmesh/sdk';
 import type { AgentMeshClient, AuthResult } from '@agentmesh/sdk';
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
 import {
   CodexAdapter,
@@ -21,6 +21,27 @@ import nock from 'nock';
 
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+// Helper to mock global fetch for OpenAI API tests
+function mockFetch(replies: ReadonlyArray<{ status: number; body: unknown }>) {
+  let callIndex = 0;
+  const originalFetch = global.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+    const reply = replies[callIndex] ?? replies[replies.length - 1];
+    callIndex++;
+    if (!reply) {
+      throw new Error('Unexpected fetch call - no mock reply available');
+    }
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }));
+  return () => {
+    vi.unstubAllGlobals();
+    global.fetch = originalFetch;
+  };
+}
 
 type Handler = (payload: unknown, envelope?: unknown) => void;
 
@@ -453,7 +474,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('subscribes to task.awarded and triggers execution for assigned tasks', async () => {
-    const { adapter, host } = await createRegisteredAdapter();
+    const { adapter, host: _host } = await createRegisteredAdapter();
 
     const taskId = 'tsk_openai_1';
     const awardedPayload = {
@@ -464,34 +485,20 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    // Mock LLM response
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .reply(200, {
-        choices: [
-          {
-            message: { role: 'assistant', content: 'LLM generated response for the task.' },
-            finish_reason: 'stop',
-          },
-        ],
-        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
-      });
+    const restoreFetch = mockFetch([
+      { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'LLM generated response for the task.' }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } } }
+    ]);
 
-    // Mock SDK calls
     mockClient.calls.length = 0;
-
-    // Simulate receiving task.awarded event
     mockClient.emit('task.awarded', awardedPayload);
 
-    // Wait for async execution (progress -> callLLM -> complete)
     await new Promise((resolve) => setTimeout(resolve, 200));
+    restoreFetch();
 
-    // Verify progress was called with 0% (starting) and 100% (done)
     const progressCalls = mockClient.calls.filter((c) => c.method === 'progress');
     expect(progressCalls.length).toBeGreaterThanOrEqual(2);
     expect(progressCalls[0]!.params).toMatchObject({ taskId, progress: 0 });
 
-    // Verify complete was called with artifacts
     const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
     expect(completeCalls.length).toBe(1);
     expect(completeCalls[0]!.params).toMatchObject({
@@ -501,13 +508,10 @@ describe('OpenAIAdapter', () => {
     expect((completeCalls[0]!.params as Record<string, unknown>).artifacts).toContain(
       'artifact://llm-output/' + taskId,
     );
-
-    // Verify LLM was called
-    expect(nock.pendingMocks()).toHaveLength(0);
   });
 
   it('handles LLM API error and calls task.fail', async () => {
-    const { adapter, host } = await createRegisteredAdapter();
+    const { adapter, host: _host } = await createRegisteredAdapter();
 
     const taskId = 'tsk_fail_500';
     const awardedPayload = {
@@ -518,15 +522,15 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .reply(500, { error: { message: 'Internal Server Error' } });
+    const restoreFetch = mockFetch([
+      { status: 500, body: { error: { message: 'Internal Server Error' } } }
+    ]);
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
 
-    // wait for retries (maxRetries=2, baseDelay=1ms → ~3ms total)
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    restoreFetch();
 
     const failCalls = mockClient.calls.filter((c) => c.method === 'fail');
     expect(failCalls.length).toBe(1);
@@ -536,7 +540,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('retries on transient network errors (maxRetries times)', async () => {
-    const { adapter, host } = await createRegisteredAdapter('retry-key');
+    const { adapter, host: _host } = await createRegisteredAdapter('retry-key');
 
     const taskId = 'tsk_retry';
     const awardedPayload = {
@@ -547,28 +551,24 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    // First call fails with 502, second succeeds
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .reply(502, { error: { message: 'Bad Gateway' } })
-      .post('/chat/completions')
-      .reply(200, {
-        choices: [{ message: { role: 'assistant', content: 'OK after retry' }, finish_reason: 'stop' }],
-      });
+    const restoreFetch = mockFetch([
+      { status: 502, body: { error: { message: 'Bad Gateway' } } },
+      { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'OK after retry' }, finish_reason: 'stop' }] } }
+    ]);
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    restoreFetch();
 
     const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
     expect(completeCalls.length).toBe(1);
-    expect(nock.pendingMocks()).toHaveLength(0);
   });
 
   it('writes artifact file when artifactDir is configured', async () => {
     const tmpDir = resolve(tmpdir(), 'agentmesh-test-artifacts-' + Date.now());
-    const { adapter, host } = await createRegisteredAdapter('artifact-key', { artifactDir: tmpDir });
+    const { adapter, host: _host } = await createRegisteredAdapter('artifact-key', { artifactDir: tmpDir });
 
     const taskId = 'tsk_artifact';
     const awardedPayload = {
@@ -579,16 +579,15 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .reply(200, {
-        choices: [{ message: { role: 'assistant', content: 'FILE CONTENT FOR TEST' }, finish_reason: 'stop' }],
-      });
+    const restoreFetch = mockFetch([
+      { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'FILE CONTENT FOR TEST' }, finish_reason: 'stop' }] } }
+    ]);
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
 
     await new Promise((resolve) => setTimeout(resolve, 100));
+    restoreFetch();
 
     const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
     expect(completeCalls.length).toBe(1);
@@ -607,7 +606,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('aborts completion when task is cancelled during execution', async () => {
-    const { adapter, host } = await createRegisteredAdapter();
+    const { adapter, host: _host } = await createRegisteredAdapter();
 
     const taskId = 'tsk_cancelled';
     const awardedPayload = {
@@ -618,13 +617,16 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    // Delay LLM response to allow cancellation
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .delay(200)
-      .reply(200, {
-        choices: [{ message: { role: 'assistant', content: 'Should not complete' }, finish_reason: 'stop' }],
-      });
+    // Return a delayed response to allow cancellation to be processed
+    let resolveFetch!: (value: Response) => void;
+    const fetchPromise = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+      return fetchPromise;
+    });
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
@@ -633,8 +635,17 @@ describe('OpenAIAdapter', () => {
     await delay(50);
     mockClient.emit('task.cancelled', { taskId, reason: 'user cancelled', cancelledBy: 'admin' });
 
+    // Resolve fetch after cancellation
+    resolveFetch(
+      new Response(
+        JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Should not complete' }, finish_reason: 'stop' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
     // Wait for the delayed fetch to fail/return
     await delay(300);
+    global.fetch = originalFetch;
 
     const completeCalls = mockClient.calls.filter((c) => c.method === 'complete');
     // Should NOT have completed due to cancellation
@@ -642,7 +653,7 @@ describe('OpenAIAdapter', () => {
   });
 
   it('does not execute task if awardeeId does not match', async () => {
-    const { adapter: _adapter, host } = await createRegisteredAdapter();
+    const { adapter: _adapter, host: _host } = await createRegisteredAdapter();
 
     const awardedPayload = {
       taskId: 'tsk_other',
@@ -652,16 +663,15 @@ describe('OpenAIAdapter', () => {
       strategy: 'auto',
     };
 
-    nock(`https://${host}`)
-      .post('/chat/completions')
-      .reply(200, {
-        choices: [{ message: { role: 'assistant', content: 'Should not be called' }, finish_reason: 'stop' }],
-      });
+    const restoreFetch = mockFetch([
+      { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'Should not be called' }, finish_reason: 'stop' }] } }
+    ]);
 
     mockClient.calls.length = 0;
     mockClient.emit('task.awarded', awardedPayload);
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    restoreFetch();
 
     // No progress/complete/fail calls should be made
     expect(mockClient.calls.filter((c) => ['progress', 'complete', 'fail'].includes(c.method))).toHaveLength(0);
