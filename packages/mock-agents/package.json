@@ -24,6 +24,7 @@
     "test": "vitest run",
     "demo": "node dist/demo.js",
     "demo:real": "node dist/demo-real.js",
+    "demo:sandbox": "node dist/demo-sandbox.js",
     "clean": "rm -rf dist"
   },
   "dependencies": {
