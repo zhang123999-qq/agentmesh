@@ -34,6 +34,8 @@ export const taskProgressParamsSchema = z.object({
   note: z.string().max(MAX_PROGRESS_NOTE_LENGTH).optional(),
   /** Artifact references (URLs/IDs); large content uses HTTP upload. */
   artifacts: artifactsSchema,
+  /** Real-time log line from sandbox execution (max 1KB per line). */
+  logLine: z.string().max(1024).optional(),
 });
 export type TaskProgressParams = z.infer<typeof taskProgressParamsSchema>;
 

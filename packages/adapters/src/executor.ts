@@ -31,6 +31,8 @@ export interface ExecutorOptions {
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
   readonly allowedCommands?: readonly string[];
+  /** Optional callback for streaming log lines (throttled by caller) */
+  readonly onLogLine?: (line: string) => void;
 }
 
 export interface Executor {
@@ -138,6 +140,22 @@ export class LocalExecutor {
       let timedOut = false;
       let killed = false;
       let outputBytes = 0;
+      
+      // Buffers for line-based streaming
+      let stdoutBuffer = '';
+      let stderrBuffer = '';
+      
+      // Throttle log line callbacks (max 10 per second, batch up to 10 lines)
+      let logLineBuffer: string[] = [];
+      let logLineTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushLogBuffer = () => {
+        if (logLineBuffer.length > 0 && options.onLogLine) {
+          for (const line of logLineBuffer) {
+            options.onLogLine?.(line);
+          }
+          logLineBuffer = [];
+        }
+      };
 
       const child = spawn(command, args, {
         cwd,
@@ -156,19 +174,49 @@ export class LocalExecutor {
         }
         if (target === 'stdout') {
           stdout += buffer.toString();
+          stdoutBuffer += buffer.toString();
+          // Process complete lines
+          const lines = stdoutBuffer.split('\n');
+          stdoutBuffer = lines.pop() || ''; // Keep incomplete line in buffer
+          for (const line of lines) {
+            if (line.trim()) {
+              logLineBuffer.push(line);
+            }
+          }
         } else {
           stderr += buffer.toString();
+          stderrBuffer += buffer.toString();
+          const lines = stderrBuffer.split('\n');
+          stderrBuffer = lines.pop() || '';
+          for (const line of lines) {
+            if (line.trim()) {
+              logLineBuffer.push(`[stderr] ${line}`);
+            }
+          }
+        }
+        
+        // Flush log buffer periodically (max 10 lines or 100ms)
+        if (logLineBuffer.length >= 10 && !logLineTimer) {
+          logLineTimer = setTimeout(() => {
+            logLineTimer = null;
+            flushLogBuffer();
+          }, 100);
+        } else if (!logLineTimer) {
+          logLineTimer = setTimeout(() => {
+            logLineTimer = null;
+            flushLogBuffer();
+          }, 100);
         }
       };
-
-      child.stdout.on('data', (chunk) => appendOutput(chunk, 'stdout'));
-      child.stderr.on('data', (chunk) => appendOutput(chunk, 'stderr'));
 
       const timeoutId = setTimeout(() => {
         timedOut = true;
         killed = true;
         child.kill('SIGKILL');
       }, timeoutMs);
+
+      child.stdout.on('data', (chunk) => appendOutput(chunk, 'stdout'));
+      child.stderr.on('data', (chunk) => appendOutput(chunk, 'stderr'));
 
       child.on('error', (err) => {
         clearTimeout(timeoutId);
@@ -185,6 +233,13 @@ export class LocalExecutor {
 
       child.on('close', (code, signal) => {
         clearTimeout(timeoutId);
+        // Flush any remaining log lines
+        if (logLineTimer) {
+          clearTimeout(logLineTimer);
+          logLineTimer = null;
+          flushLogBuffer();
+        }
+        
         if (timedOut) {
           resolve({
             exitCode: code,

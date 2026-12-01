@@ -73,6 +73,7 @@ export interface CompleteOptions {
     readonly timedOut: boolean;
     readonly killed: boolean;
   };
+  readonly logLine?: string;
 }
 
 /**

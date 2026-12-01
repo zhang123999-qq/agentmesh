@@ -138,7 +138,6 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
         // Check if cancelled
         if (this.isCancelled(taskId)) return;
 
-        // Progress: execution phase
         await this.progress(taskId, 50, { note: 'Running tests in sandbox' });
 
         // Execute tests in sandbox - auto-detect language from files
@@ -146,6 +145,10 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
           timeoutMs: this.#executorOptions.timeoutMs,
           maxOutputBytes: this.#executorOptions.maxOutputBytes,
           allowedCommands: ['npm', 'python', 'bash'],
+          onLogLine: (line: string) => {
+            // Throttle progress updates to max 10 per second
+            this._throttledProgress(taskId, 50, { note: 'Running tests in sandbox', logLine: line });
+          },
         });
 
         // Check if cancelled during execution

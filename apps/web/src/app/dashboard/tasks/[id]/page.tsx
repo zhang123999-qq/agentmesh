@@ -50,6 +50,8 @@ interface TaskDetailView {
   error: string | null;
   executionLogLoading: boolean;
   executionLogError: string | null;
+  streamingLogLines: string[];
+  streamingLogLoading: boolean;
 }
 
 export default function TaskDetailPage() {
@@ -65,6 +67,8 @@ export default function TaskDetailPage() {
     error: null,
     executionLogLoading: false,
     executionLogError: null,
+    streamingLogLines: [],
+    streamingLogLoading: false,
   });
 
   useEffect(() => {
@@ -72,6 +76,7 @@ export default function TaskDetailPage() {
 
     let mounted = true;
     let unsubscribe: (() => void) | null = null;
+    let unsubscribeProgress: (() => void) | null = null;
 
     const loadTask = async () => {
       setTaskDetail(prev => ({ ...prev, loading: true, error: null }));
@@ -102,11 +107,22 @@ export default function TaskDetailPage() {
       }
     });
 
+    // Listen for real-time progress updates with log lines
+    unsubscribeProgress = client.on('task.progress.updated', (payload: Record<string, unknown>) => {
+      if (payload.taskId === taskId && payload.logLine) {
+        setTaskDetail(prev => ({ 
+          ...prev, 
+          streamingLogLines: [...prev.streamingLogLines, payload.logLine as string].slice(-500) // Keep last 500 lines
+        }));
+      }
+    });
+
     loadTask();
 
     return () => {
       mounted = false;
       if (unsubscribe) unsubscribe();
+      if (unsubscribeProgress) unsubscribeProgress();
     };
   }, [client, taskId]);
 
@@ -140,19 +156,65 @@ export default function TaskDetailPage() {
 
   const renderExecutionLog = () => {
     const log = taskDetail.executionLog;
-    if (!log) return null;
+    const streamingLines = taskDetail.streamingLogLines;
+    const isStreaming = !taskDetail.task || taskDetail.task?.status === 'in_progress';
+    
+    // Use streaming lines if available and task is in progress, otherwise use final log
+    const lines = (isStreaming && streamingLines.length > 0) 
+      ? streamingLines 
+      : log ? [
+          ...log.stdout.split('\n').filter(l => l),
+          ...log.stderr.split('\n').filter(l => l).map(l => `[stderr] ${l}`),
+        ] : [];
 
-    const isSuccess = log.exitCode === 0 && !log.timedOut && !log.killed;
-    const lines = [
-      ...log.stdout.split('\n').filter(l => l),
-      ...log.stderr.split('\n').filter(l => l).map(l => `[stderr] ${l}`),
-    ];
+    if (lines.length === 0 && !taskDetail.streamingLogLines.length) {
+      if (taskDetail.task && taskDetail.task.status === 'in_progress') {
+        return (
+          <div className="card" style={{ marginTop: 24 }}>
+            <div style={{ 
+              display: 'flex', 
+              justifyContent: 'space-between', 
+              alignItems: 'center',
+              marginBottom: 12,
+              padding: '12px 16px',
+              background: 'var(--bg-secondary)',
+              borderRadius: '8px 8px 0 0',
+              borderBottom: '1px solid var(--border)',
+            }}>
+              <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>
+                📋 执行日志
+              </h3>
+              <span className="badge badge-warning">执行中...</span>
+            </div>
+            <pre style={{
+              margin: 0,
+              padding: 16,
+              background: '#1a1a2e',
+              color: '#e4e4e7',
+              fontFamily: '"JetBrains Mono", "Fira Code", "Consolas", monospace',
+              fontSize: 12,
+              lineHeight: 1.5,
+              overflow: 'auto',
+              maxHeight: 400,
+              borderRadius: '0 0 8px 8px',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }}>
+              <span style={{ color: '#6b7280' }}>等待执行日志...</span>
+            </pre>
+          </div>
+        );
+      }
+      return null;
+    }
 
     // Limit lines displayed to prevent UI blocking
     const maxLines = 200;
     const displayLines = lines.length > maxLines 
-      ? [...lines.slice(0, maxLines), `... (${lines.length - maxLines} more lines hidden)`]
+      ? [...lines.slice(-maxLines), `... (${lines.length - maxLines} more lines hidden)`]
       : lines;
+
+    const isSuccess = taskDetail.executionLog?.exitCode === 0 && !taskDetail.executionLog?.timedOut && !taskDetail.executionLog?.killed;
 
     return (
       <div className="card" style={{ marginTop: 24 }}>
@@ -163,17 +225,21 @@ export default function TaskDetailPage() {
           marginBottom: 12,
           padding: '12px 16px',
           background: 'var(--bg-secondary)',
-          borderRadius: '8px 8px 0 0',
-          borderBottom: '1px solid var(--border)',
+          borderRadius: isStreaming ? '8px' : '8px 8px 0 0',
+          borderBottom: isStreaming ? 'none' : '1px solid var(--border)',
         }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>
-            📋 执行日志
+            📋 执行日志 {isStreaming ? '🔴 实时' : ''}
           </h3>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className={`badge ${log.timedOut ? 'badge-warning' : log.killed ? 'badge-danger' : isSuccess ? 'badge-success' : 'badge-danger'}`}>
-              {log.timedOut ? '超时' : log.killed ? '被终止' : isSuccess ? '成功' : '失败'}
-            </span>
-            <span className="badge badge-ghost">退出码: {log.exitCode ?? 'N/A'}</span>
+            {taskDetail.executionLog && (
+              <span className={`badge ${taskDetail.executionLog.timedOut ? 'badge-warning' : taskDetail.executionLog.killed ? 'badge-danger' : isSuccess ? 'badge-success' : 'badge-danger'}`}>
+                {taskDetail.executionLog.timedOut ? '超时' : taskDetail.executionLog.killed ? '被终止' : isSuccess ? '成功' : '失败'}
+              </span>
+            )}
+            {taskDetail.executionLog && (
+              <span className="badge badge-ghost">退出码: {taskDetail.executionLog.exitCode ?? 'N/A'}</span>
+            )}
           </div>
         </div>
         <pre style={{
@@ -186,7 +252,7 @@ export default function TaskDetailPage() {
           lineHeight: 1.5,
           overflow: 'auto',
           maxHeight: 400,
-          borderRadius: '0 0 8px 8px',
+          borderRadius: isStreaming ? '8px' : '0 0 8px 8px',
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',
         }}>
@@ -203,6 +269,11 @@ export default function TaskDetailPage() {
             </span>
           ))}
         </pre>
+        {isStreaming && (
+          <div style={{ padding: '8px 16px', background: 'var(--bg-secondary)', borderTop: '1px solid var(--border)', fontSize: 11, color: 'var(--fg-muted)' }}>
+            实时更新中... (保留最近 500 行)
+          </div>
+        )}
       </div>
     );
   };

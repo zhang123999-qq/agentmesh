@@ -194,8 +194,38 @@ export class BaseAgentAdapter implements AgentAdapter {
         progress,
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.artifacts === undefined ? {} : { artifacts: [...options.artifacts] }),
+        ...(options.logLine === undefined ? {} : { logLine: options.logLine }),
       }),
     );
+  }
+
+  /**
+   * Throttled progress update for real-time log streaming.
+   * Ensures we don't exceed rate limits (max 10 updates/second).
+   */
+  protected _progressThrottle: Map<string, { lastCall: number; pending: NodeJS.Timeout | null }> = new Map();
+
+  protected _throttledProgress(
+    taskId: string,
+    progress: number,
+    options: CompleteOptions & { logLine?: string } = {},
+  ): void {
+    const now = Date.now();
+    const throttle = this._progressThrottle.get(taskId);
+    
+    if (throttle && now - throttle.lastCall < 100) {
+      // Throttle: clear existing timeout and set new one
+      if (throttle.pending) clearTimeout(throttle.pending);
+      throttle.pending = setTimeout(() => {
+        throttle.lastCall = Date.now();
+        throttle.pending = null;
+        this.progress(taskId, progress, options).catch(() => {});
+      }, 100 - (now - throttle.lastCall));
+      return;
+    }
+
+    this._progressThrottle.set(taskId, { lastCall: now, pending: null });
+    this.progress(taskId, progress, options).catch(() => {});
   }
 
   async complete(
