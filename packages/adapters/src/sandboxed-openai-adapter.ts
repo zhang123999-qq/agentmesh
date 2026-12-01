@@ -141,11 +141,11 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
         // Progress: execution phase
         await this.progress(taskId, 50, { note: 'Running tests in sandbox' });
 
-        // Execute tests in sandbox
-        const result = await this.#executor.execute(tmpDir, 'npm', ['test'], {
+        // Execute tests in sandbox - auto-detect language from files
+        const result = await this.#executor.execute(tmpDir, '', [], {
           timeoutMs: this.#executorOptions.timeoutMs,
           maxOutputBytes: this.#executorOptions.maxOutputBytes,
-          allowedCommands: ['npm'],
+          allowedCommands: ['npm', 'python', 'bash'],
         });
 
         // Check if cancelled during execution

@@ -10,6 +10,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promises as fs } from 'node:fs';
 
+import type {
+  ExecutionStrategy,
+} from './execution-strategy.js';
+
+import { NodeExecutionStrategy, detectExecutionStrategy } from './execution-strategy.js';
+
 export interface ExecutionResult {
   readonly exitCode: number | null;
   readonly stdout: string;
@@ -38,6 +44,8 @@ export interface Executor {
 
 export interface LocalExecutorOptions extends ExecutorOptions {
   readonly tmpDir?: string;
+  /** Optional custom execution strategy */
+  readonly strategy?: ExecutionStrategy;
 }
 
 /**
@@ -47,6 +55,7 @@ export interface LocalExecutorOptions extends ExecutorOptions {
  * - Enforces timeout with SIGKILL
  * - Limits stdout/stderr size to prevent memory exhaustion
  * - Validates cwd is within temp directory (path traversal protection)
+ * - Supports multi-language execution strategies (Node, Python, Bash)
  */
 export class LocalExecutor {
   readonly #options: Readonly<{
@@ -55,6 +64,7 @@ export class LocalExecutor {
     allowedCommands: readonly string[];
   }>;
   readonly #tmpDir: string;
+  readonly #defaultStrategy: ExecutionStrategy;
 
   constructor(options: LocalExecutorOptions = {}) {
     const opts = options ?? {};
@@ -64,14 +74,27 @@ export class LocalExecutor {
       allowedCommands: opts.allowedCommands ?? ['npm'],
     };
     this.#tmpDir = opts.tmpDir ?? tmpdir();
+    this.#defaultStrategy = opts.strategy ?? new NodeExecutionStrategy();
   }
 
+  /**
+   * Execute a command with automatic strategy detection
+   * If no command is provided, auto-detects the strategy based on files in cwd
+   */
   async execute(
     cwd: string,
     command: string,
     args: readonly string[],
     options: ExecutorOptions = {}
   ): Promise<ExecutionResult> {
+    // If no command provided, auto-detect strategy
+    if (!command) {
+      const strategy = await detectExecutionStrategy(cwd) ?? this.#defaultStrategy;
+      const { command: detectedCommand, args: detectedArgs } = strategy.getTestCommand();
+      command = detectedCommand;
+      args = detectedArgs;
+    }
+    
     const mergedOptions = {
       timeoutMs: options.timeoutMs ?? this.#options.timeoutMs,
       maxOutputBytes: options.maxOutputBytes ?? this.#options.maxOutputBytes,
