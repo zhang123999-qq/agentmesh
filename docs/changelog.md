@@ -2,6 +2,28 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-03 — 停用账号即时踢线 + 管理员轮换手册（fix: disable kills sessions）
+
+**测试基线：885**（server 407，较 P1 的 406 新增 1 条）。
+
+- **问题**：`agent.disable` 之前只拦"后续请求"——已经建立的 WebSocket 会一直活着，
+  并且继续收到所在频道的推送，直到 token 过期（默认 1 小时）。对"旧 APK 凭据外流后彻底废止"的目标来说，这不成立。
+- **修复**：
+  - `WsGateway.terminateSessionsByAgent(agentId)`：按 agentId 关闭全部活跃 socket，`4401 account_disabled`；
+  - `AccountsModuleOptions.onAccountDisabled`：`agent.disable` 成功后回调，钩子抛错只记 `account.disabled.kick_failed`，不影响 RPC 结果；
+  - `app.ts` 以惰性引用把两者接起来（accounts 模块先于 gateway 注册）。
+- **测试**：`apps/server/test/ws-gateway.test.ts` 新增 `agent.disable transport effect`——旧 socket 收到 `4401/account_disabled`，旧 secret 再认证被 `-32002` 拒绝。
+- **文档**：新增 `docs/runbooks/rotate-admin.md`（建新权 → 验证 → 迁依赖 → 断旧权 → 反向验证，含本地实测输出）；`docs/operations.md` 增加"管理员轮换 / 停用账号"一节。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/server/src/ws/gateway.ts` | `terminateSessionsByAgent` |
+| `apps/server/src/modules/accounts.ts` | `onAccountDisabled` 钩子 |
+| `apps/server/src/app.ts` | 钩子接线 |
+| `apps/server/test/ws-gateway.test.ts` | +1 集成测试 |
+| `docs/runbooks/rotate-admin.md` | 轮换手册 |
+| `docs/operations.md` | 停用语义说明 |
+
 ## 2026-11-30 — 完成 OpenAI 兼容适配器（M4，feat: integrate real LLM provider）
 
 **测试基线：695（不变）**。AgentMesh 从“骨架”变成真正能跑大模型的协作平台。

@@ -31,6 +31,14 @@ DB_PATH=data/agentmesh.db \
 2. 手动删除该账号行（确认没有 task 引用）后重新 seed；
 3. 不要临时打开 `ALLOW_ADMIN_SELF_REGISTER` 作为恢复捷径。
 
+## 管理员轮换 / 停用账号
+
+- 凭据外流（旧 APK 内置 admin）后的替换顺序与验证清单见 `docs/runbooks/rotate-admin.md`。
+- `agent.disable` 的效果是四层：立刻关闭该账号的活跃 socket（`4401 account_disabled`）、
+  拒绝新登录与 token 续期、拒绝旧 token 的每个请求、追加 `account.disabled` 审计事件。
+- 不能停用自己；平台 admin 只能由另一个平台 admin 停用；没有"最后一个 admin"保护，
+  停旧号前先验证新号能登录。
+
 ## JWT_SECRET 轮换
 
 - 轮换会让**所有**已签发 token 立即失效（旧密钥无法验证新签名，新密钥无法验证旧 token）。

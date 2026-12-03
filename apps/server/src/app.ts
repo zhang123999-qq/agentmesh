@@ -300,6 +300,11 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
             failWindowSeconds: config.authFailWindowSeconds,
             lockoutSeconds: config.authLockoutSeconds,
           },
+          // Registered before the gateway exists, so resolve it lazily: by the
+          // time anyone calls `agent.disable` the decoration is in place.
+          onAccountDisabled: (agentId: string) => {
+            (app as { ws?: WsGateway }).ws?.terminateSessionsByAgent(agentId);
+          },
           ...options.accounts,
         }),
       );

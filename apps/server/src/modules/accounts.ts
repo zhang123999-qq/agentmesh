@@ -111,6 +111,12 @@ export interface AccountsModuleOptions {
    * existing deployments and tests keep working.
    */
   readonly registerMode?: RegisterMode;
+  /**
+   * Called after `agent.disable` succeeds, so the transport can drop the
+   * account's live sockets. Without it a disabled account keeps its open
+   * socket (and the channel pushes flowing to it) until the token expires.
+   */
+  readonly onAccountDisabled?: (agentId: string, workspaceId: string) => void;
 }
 
 export interface RegisterAccountInput {
@@ -1069,6 +1075,19 @@ export function registerAccountsModule(
         byAgentId: auth.agentId,
         msg: 'account.disabled',
       });
+      // Kick live sockets, but never fail the RPC because of a transport error:
+      // the account is already disabled and every request is guarded.
+      if (options.onAccountDisabled !== undefined) {
+        try {
+          options.onAccountDisabled(result.agentId, ctx.workspaceId);
+        } catch (error) {
+          ctx.logger.warn({
+            agentId: result.agentId,
+            err: error instanceof Error ? error.message : String(error),
+            msg: 'account.disabled.kick_failed',
+          });
+        }
+      }
       return { disabled: true as const, ...result };
     },
     { description: 'Suspend an account — blocks login, refresh and every request' },

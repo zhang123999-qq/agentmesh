@@ -1337,3 +1337,58 @@ describe('ws presence workspace isolation (US-024)', () => {
     await Promise.all([defaultObserver.close(), wsbObserver.close(), defaultAgent.close()]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// agent.disable kicks live sessions (P1 follow-up)
+// ---------------------------------------------------------------------------
+
+describe('agent.disable transport effect', () => {
+  it('closes the disabled account socket with 4401 and blocks its secret afterwards', async () => {
+    const harness = await startHarness();
+    const accounts = harness.app.accounts;
+    if (accounts === undefined) throw new Error('harness requires the accounts module');
+    const seeded = accounts.seedAdmin({ name: 'root', owner: 'tests' });
+    if (seeded.secret === undefined) throw new Error('seedAdmin did not return a secret');
+
+    const admin = await TestClient.open(harness.url);
+    const adminAuth = await admin.request(
+      METHODS.agent.authenticate,
+      { agentId: seeded.agentId, secret: seeded.secret },
+      'admin-auth',
+    );
+    expect((adminAuth.result as { token?: string }).token).toBeTypeOf('string');
+
+    const victim = await TestClient.open(harness.url);
+    const registered = await victim.request(
+      METHODS.agent.register,
+      { name: 'victim', owner: 'tests' },
+      'victim-reg',
+    );
+    const victimCreds = registered.result as { agentId: string; secret: string; token: string };
+    expect(victim.readyState).toBe(WebSocket.OPEN);
+    await victim.waitFor((frame) => frame.type === 'welcome', { label: 'victim welcome' });
+
+    const disabled = await admin.request(
+      METHODS.agent.disable,
+      { agentId: victimCreds.agentId },
+      'disable',
+    );
+    expect((disabled.result as { disabled?: boolean }).disabled).toBe(true);
+
+    // The live socket is torn down immediately (not at token expiry).
+    const closed = await victim.closed;
+    expect(closed.code).toBe(WS_CLOSE_UNAUTHORIZED);
+    expect(closed.reason).toBe('account_disabled');
+
+    // The secret is dead: a fresh socket cannot re-authenticate the account.
+    const retry = await TestClient.open(harness.url);
+    const denied = await retry.request(
+      METHODS.agent.authenticate,
+      { agentId: victimCreds.agentId, secret: victimCreds.secret },
+      'retry',
+    );
+    expect(denied.error?.code).toBe(JsonRpcErrorCode.Forbidden);
+    await retry.close();
+    await admin.close();
+  });
+});
