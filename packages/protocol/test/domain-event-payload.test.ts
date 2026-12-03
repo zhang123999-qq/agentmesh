@@ -48,6 +48,16 @@ const DOMAIN_SAMPLES: Record<string, { base: Record<string, unknown>; optional: 
       at: 1700000000000,
     },
   },
+  'account.disabled': {
+    base: {
+      agentId: 'agt_1',
+      at: 1700000000000,
+    },
+    optional: {
+      byAgentId: 'agt_admin',
+      reason: 'rotated after invite rollout',
+    },
+  },
   'task.compaction.completed': {
     base: {
       compactedTasks: 5,

@@ -11,6 +11,8 @@ import {
   safeParseEventNotification,
   type AccountAuthenticatedPayload,
   type AccountRegisteredPayload,
+  type AgentDisableParams,
+  type AgentDisableResult,
   type AgentRevokeTokenParams,
   type AgentRevokeTokenResult,
   type ChannelCreatedPayload,
@@ -18,6 +20,14 @@ import {
   type ChannelMemberLeftPayload,
   type DomainEventNotification,
   type EventNotification,
+  type InviteCreateParams,
+  type InviteCreateResult,
+  type InviteListParams,
+  type InviteListResult,
+  type InviteRedeemParams,
+  type InviteRedeemResult,
+  type InviteRevokeParams,
+  type InviteRevokeResult,
   type JsonRpcParams,
   type MessageCreatedPayload,
   type MessageHistoryParams,
@@ -473,6 +483,38 @@ export class AgentMeshClient {
    */
   revokeToken(params: AgentRevokeTokenParams): Promise<AgentRevokeTokenResult> {
     return this.#request(METHODS.agent.revokeToken, params);
+  }
+
+  /**
+   * Suspend an account (`agent.disable`, P1). Takes effect immediately: the
+   * target's next request fails with `-32002 account_disabled`, even on an
+   * unexpired token. Requires workspace-admin rights.
+   */
+  disableAgent(params: AgentDisableParams): Promise<AgentDisableResult> {
+    return this.#request(METHODS.agent.disable, params);
+  }
+
+  /** Mint a one-shot invite link (workspace admin / admin). */
+  createInvite(params: InviteCreateParams): Promise<InviteCreateResult> {
+    return this.#request(METHODS.invite.create, params);
+  }
+
+  /** List invites with their live status (admin only). */
+  listInvites(params: InviteListParams = {}): Promise<InviteListResult> {
+    return this.#request(METHODS.invite.list, params);
+  }
+
+  /** Revoke an invite; idempotent (returns `revoked: false` when already dead). */
+  revokeInvite(params: InviteRevokeParams): Promise<InviteRevokeResult> {
+    return this.#request(METHODS.invite.revoke, params);
+  }
+
+  /**
+   * Redeem an invite code (anonymous — no token needed). Returns the created
+   * account's id + secret; the server never shows it again.
+   */
+  redeemInvite(params: InviteRedeemParams): Promise<InviteRedeemResult> {
+    return this.#request(METHODS.invite.redeem, params);
   }
 
   /** Create a tenant + invite code (platform admin only, US-025). */

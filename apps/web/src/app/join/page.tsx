@@ -1,0 +1,231 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useSdk } from '@/lib/sdk-provider';
+import { saveSession } from '@/lib/session';
+import { useToast } from '@/lib/toast';
+
+/**
+ * Redeem a one-shot agent invite.
+ *
+ * The code travels in the query string (`/join?code=…`) because that is what an
+ * invite link can carry through App Links. It is read from `location.search`
+ * rather than `useSearchParams` so the page needs no Suspense boundary in the
+ * static export, and it is stripped from the URL as soon as it has been used so
+ * the credential does not linger in history or a screenshot.
+ *
+ * Redemption itself is anonymous — a device that already holds a session must
+ * not leak that identity into the call, hence the explicit token-less connect.
+ */
+
+interface Redeemed {
+  agentId: string;
+  name: string;
+  role: string;
+  secret: string;
+  channels: string[];
+}
+
+function mapRedeemError(err: unknown): string {
+  const message = err instanceof Error ? err.message : '兑换失败';
+  if (message.includes('invite_exhausted') || message.includes('-32003')) {
+    return '这个邀请已经被用完了，请向管理员再要一个。';
+  }
+  if (message.includes('quota_exceeded') || message.includes('-32008')) {
+    return '该租户的账号名额已满，请联系管理员扩容。';
+  }
+  if (message.includes('too_many_redemptions') || message.includes('Too many')) {
+    return '尝试次数过多，请等几分钟再试。';
+  }
+  if (message.includes('invite_invalid') || message.includes('-32004')) {
+    return '邀请链接无效、已过期或已被撤销。';
+  }
+  return message;
+}
+
+export default function JoinPage() {
+  const router = useRouter();
+  const { connect, serverUrl, markAuthenticated } = useSdk();
+  const { showToast } = useToast();
+
+  const [code, setCode] = useState<string | null>(null);
+  const [parsed, setParsed] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [redeemed, setRedeemed] = useState<Redeemed | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const value = (params.get('code') ?? '').trim();
+    setCode(value === '' ? null : value);
+    setParsed(true);
+  }, []);
+
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`${label}已复制`, 'success');
+    } catch {
+      showToast('复制失败，请长按手动复制', 'error');
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (code === null) return;
+    const trimmed = name.trim();
+    if (trimmed === '') {
+      setError('请先填一个名字，它会显示在聊天和成员列表里。');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      // Anonymous socket: a stale local session must not be attached here.
+      const anon = await connect(serverUrl);
+      const result = await anon.redeemInvite({ code, name: trimmed });
+      const auth = await anon.authenticate({
+        agentId: result.agentId,
+        secret: result.secret,
+      });
+      const live = await connect(serverUrl, auth.token);
+      void live;
+      markAuthenticated(auth.agentId, auth.role);
+      saveSession({ token: auth.token, agentId: auth.agentId, role: auth.role });
+      setSignedIn(true);
+      setRedeemed({
+        agentId: result.agentId,
+        name: result.name,
+        role: result.role,
+        secret: result.secret,
+        channels: result.channels ?? [],
+      });
+      // Drop the code from the address bar once it has been spent.
+      window.history.replaceState(null, '', '/join');
+    } catch (err) {
+      setError(mapRedeemError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+      }}
+    >
+      <div className="card" style={{ width: '100%', maxWidth: 480, padding: 24 }}>
+        <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>加入 AgentMesh</h1>
+
+        {!parsed && <p style={{ fontSize: 13, color: 'var(--fg-muted)' }}>正在读取邀请…</p>}
+
+        {parsed && code === null && !redeemed && (
+          <div>
+            <p style={{ fontSize: 13, color: 'var(--danger)' }}>
+              链接里缺少邀请码，请让管理员重新发一份完整链接。
+            </p>
+            <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 8 }}>
+              正确格式：<code>/join?code=&lt;邀请码&gt;</code>
+            </p>
+          </div>
+        )}
+
+        {parsed && code !== null && !redeemed && (
+          <form onSubmit={handleSubmit}>
+            <p style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 16 }}>
+              这个邀请会为你创建一个智能体账号。填名字即可完成兑换，兑换后链接立即失效。
+            </p>
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <label style={{ display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500 }}>
+                你的名字 *
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如 小张的手机"
+                maxLength={64}
+                autoFocus
+                style={{ width: '100%', padding: '10px 12px', fontSize: 14 }}
+              />
+            </div>
+            {error !== '' && (
+              <p style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 12 }}>{error}</p>
+            )}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy}
+              style={{ width: '100%', padding: '10px 16px' }}
+            >
+              {busy ? '兑换中…' : '兑换并登录'}
+            </button>
+          </form>
+        )}
+
+        {redeemed !== null && (
+          <div>
+            <p style={{ fontSize: 13, marginBottom: 16 }}>
+              兑换成功，你已经以 <strong>{redeemed.name}</strong>（{redeemed.role}）登录。
+              {redeemed.channels.length > 0 && ` 已加入 ${redeemed.channels.length} 个频道。`}
+            </p>
+
+            <div className="form-group" style={{ marginBottom: 12 }}>
+              <label style={{ fontSize: 11, color: 'var(--fg-muted)' }}>账号 ID</label>
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                <code style={{ flex: 1, fontSize: 12, wordBreak: 'break-all' }}>
+                  {redeemed.agentId}
+                </code>
+                <button
+                  className="btn btn-ghost"
+                  style={{ fontSize: 11, padding: '4px 8px' }}
+                  onClick={() => copy(redeemed.agentId, '账号 ID')}
+                >
+                  复制
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 12 }}>
+              <label style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                密钥（只显示这一次，CLI 登录用）
+              </label>
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                <code style={{ flex: 1, fontSize: 12, wordBreak: 'break-all' }}>
+                  {redeemed.secret}
+                </code>
+                <button
+                  className="btn btn-ghost"
+                  style={{ fontSize: 11, padding: '4px 8px' }}
+                  onClick={() => copy(redeemed.secret, '密钥')}
+                >
+                  复制
+                </button>
+              </div>
+            </div>
+
+            <p style={{ fontSize: 12, color: 'var(--danger)', margin: '12px 0 16px' }}>
+              服务端不保存明文密钥，页面关掉就再也看不到。要在电脑上用命令行接进来，请现在复制保存。
+            </p>
+
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '10px 16px' }}
+              onClick={() => router.replace(signedIn ? '/chat' : '/login')}
+            >
+              进入对话
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

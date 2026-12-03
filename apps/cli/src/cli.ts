@@ -28,6 +28,13 @@ import {
   runChannelList,
 } from './commands/channel.js';
 import { collectDoctorChecks, formatDoctor } from './commands/doctor.js';
+import {
+  runAgentDisable,
+  runInviteCreate,
+  runInviteList,
+  runInviteRevoke,
+  runJoin,
+} from './commands/invite.js';
 import { runMessageHistory, runMessageSend } from './commands/message.js';
 import {
   runWorkspaceCreate,
@@ -75,6 +82,15 @@ Account:
   logout
   whoami
   agent list [--role <role>] [--limit <n>] [--offset <n>]
+  agent disable --agent-id <id> [--reason <text>]
+
+Invites (workspace admin):
+  invite create (--preset auditor|security_test|operator | --role <role>)
+                [--skills a,b] [--channels <id,...>] [--max-uses <n>]
+                [--ttl <seconds>] [--web-base https://host]
+  invite list
+  invite revoke --invite <id>
+  join --code <code> --name <name>
 
 Channels and messages:
   channel create --name <name>
@@ -252,7 +268,29 @@ export async function run(argv: readonly string[], options: RunOptions = {}): Pr
           await withClient(false, runAgentList);
           return 0;
         }
-        throw new UsageError('usage: agentmesh agent list [options]');
+        if (action === 'disable') {
+          await withClient(false, runAgentDisable);
+          return 0;
+        }
+        throw new UsageError('usage: agentmesh agent <list|disable> [options]');
+      case 'invite':
+        switch (action) {
+          case 'create':
+            await withClient(false, runInviteCreate);
+            return 0;
+          case 'list':
+            await withClient(false, runInviteList);
+            return 0;
+          case 'revoke':
+            await withClient(false, runInviteRevoke);
+            return 0;
+          default:
+            throw new UsageError('usage: agentmesh invite <create|list|revoke> [options]');
+        }
+      case 'join':
+        // Redemption is anonymous: the stored token must not leak into it.
+        await withClient(false, runJoin, withoutToken);
+        return 0;
       case 'channel':
         switch (action) {
           case 'create':

@@ -1,0 +1,478 @@
+import { EventStore } from '@agentmesh/core';
+import { JsonRpcErrorCode, METHODS, ProtocolError } from '@agentmesh/protocol';
+import { openStore, type Repositories } from '@agentmesh/store';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { createTokenService, type TokenService } from '../src/auth/token.js';
+import type { DispatchContext, DispatchOutcome } from '../src/dispatcher.js';
+import { RpcDispatcher } from '../src/dispatcher.js';
+import {
+  RegistrationLimiter,
+  registerAccountsModule,
+  type AccountsService,
+} from '../src/modules/accounts.js';
+import { registerInviteModule, type InvitesService } from '../src/modules/invites.js';
+import { createHandlerRegistry } from '../src/registry.js';
+import { silentLogger } from './helpers.js';
+
+const SECRET = 'test-secret-value-1234567890';
+const CLOCK = 1_700_000_000_000;
+
+interface Harness {
+  repos: Repositories;
+  tokens: TokenService;
+  accounts: AccountsService;
+  invites: InvitesService;
+  /** Advance the injected clock (invite expiry, lockouts). */
+  advance: (ms: number) => void;
+  call: (method: string, params?: unknown, ctx?: DispatchContext) => Promise<DispatchOutcome>;
+  channel: { id: string };
+}
+
+function makeHarness(
+  options: { registerMode?: 'open' | 'invite-only'; redemptionMax?: number } = {},
+): Harness {
+  const { db, repos } = openStore(':memory:');
+  let now = CLOCK;
+  const clock = (): number => now;
+  const events = new EventStore(db, { clock });
+  const tokens = createTokenService({ secret: SECRET, clock });
+  const registry = createHandlerRegistry();
+  let counter = 0;
+  const idFactory = (): string => {
+    counter += 1;
+    return `agt_${counter}`;
+  };
+
+  const accounts = registerAccountsModule(registry, {
+    db,
+    accounts: repos.accounts,
+    events,
+    tokens,
+    workspaces: repos.workspaces,
+    clock,
+    idFactory,
+    ...(options.registerMode === undefined ? {} : { registerMode: options.registerMode }),
+  });
+
+  const invites = registerInviteModule(registry, {
+    db,
+    accounts: repos.accounts,
+    invites: repos.invites,
+    channels: repos.channels,
+    members: repos.channelMembers,
+    workspaces: repos.workspaces,
+    events,
+    clock,
+    idFactory: () => {
+      counter += 1;
+      return `inv_${counter}`;
+    },
+    codeFactory: () => {
+      counter += 1;
+      return `code-${counter}`;
+    },
+    registerLimiter: new RegistrationLimiter({
+      max: options.redemptionMax ?? 30,
+      clock,
+    }),
+  });
+
+  // Mirrors buildServer: a suspended account dies on its next request, even
+  // while it still holds an unexpired token.
+  const dispatcher = new RpcDispatcher({
+    registry,
+    logger: silentLogger(),
+    tokenVerifier: (token) => tokens.verify(token),
+    accountGuard: (auth) => {
+      if (repos.accounts.isDisabled(auth.agentId)) {
+        throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account is disabled', {
+          reason: 'account_disabled',
+        });
+      }
+    },
+  });
+
+  const channel = repos.channels.create({ id: 'chn_ops', name: 'ops' });
+
+  return {
+    repos,
+    tokens,
+    accounts,
+    invites,
+    channel,
+    advance: (ms) => {
+      now += ms;
+    },
+    call: (method, params = {}, ctx = {}) =>
+      dispatcher.dispatch({ jsonrpc: '2.0', id: 1, method, params }, ctx),
+  };
+}
+
+function resultOf<T>(outcome: DispatchOutcome): T {
+  expect(outcome.response?.error).toBeUndefined();
+  return outcome.response?.result as T;
+}
+
+function errorOf(outcome: DispatchOutcome): { code: number; data?: unknown } {
+  const error = outcome.response?.error;
+  expect(error).toBeDefined();
+  return error as { code: number; data?: unknown };
+}
+
+interface InviteView {
+  inviteId: string;
+  code: string;
+  role: string;
+  preset: string;
+  channelIds: string[];
+  maxUses: number;
+  uses: number;
+  status: string;
+}
+
+interface Credentials {
+  agentId: string;
+  secret: string;
+  role: string;
+  channels: string[];
+  inviteId: string;
+}
+
+function adminCtx(agentId: string, role: 'admin' | 'workspace_admin' = 'admin'): DispatchContext {
+  return { auth: { agentId, role, workspaceId: 'default' } };
+}
+
+function tokenCtx(token: string): DispatchContext {
+  return { token };
+}
+
+describe('invite.create', () => {
+  it('pins the role from the preset and records channels', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const { invite } = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'auditor', channelIds: [h.channel.id] },
+        adminCtx(admin.agentId),
+      ),
+    );
+
+    // The preset decides: `auditor` is read-only, no matter what else arrives.
+    expect(invite.role).toBe('observer');
+    expect(invite.preset).toBe('auditor');
+    expect(invite.channelIds).toEqual([h.channel.id]);
+    expect(invite.maxUses).toBe(1);
+    expect(invite.status).toBe('active');
+  });
+
+  it('refuses to mint a platform admin invite', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const error = errorOf(
+      await h.call(METHODS.invite.create, { role: 'admin' }, adminCtx(admin.agentId)),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.Forbidden);
+  });
+
+  it('rejects an unknown channel', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const error = errorOf(
+      await h.call(
+        METHODS.invite.create,
+        { role: 'agent', channelIds: ['chn_nope'] },
+        adminCtx(admin.agentId),
+      ),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.NotFound);
+  });
+
+  it('requires a workspace admin token', async () => {
+    const h = makeHarness();
+    const error = errorOf(await h.call(METHODS.invite.create, {}));
+    expect(error.code).toBe(JsonRpcErrorCode.Unauthorized);
+  });
+});
+
+describe('invite.redeem', () => {
+  it('creates a working account, joins the channels and spends the seat', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { role: 'agent', channelIds: [h.channel.id], skills: ['mobile'] },
+        adminCtx(admin.agentId),
+      ),
+    );
+
+    // Anonymous: no token, no context.
+    const creds = resultOf<Credentials>(
+      await h.call(METHODS.invite.redeem, {
+        code: created.invite.code,
+        name: 'phone-agent',
+      }),
+    );
+    expect(creds.role).toBe('agent');
+    expect(creds.channels).toEqual([h.channel.id]);
+    expect(creds.inviteId).toBe(created.invite.inviteId);
+    expect(h.repos.channelMembers.isMember(h.channel.id, creds.agentId)).toBe(true);
+
+    // The issued secret is real: it authenticates and gets a token.
+    const auth = resultOf<{ token: string; role: string }>(
+      await h.call(METHODS.agent.authenticate, { agentId: creds.agentId, secret: creds.secret }),
+    );
+    expect(auth.role).toBe('agent');
+    expect(auth.token.length).toBeGreaterThan(0);
+
+    // One-shot invite: the second redemption is exhausted, not invalid.
+    const again = errorOf(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'phone-agent-2' }),
+    );
+    expect(again.code).toBe(JsonRpcErrorCode.InvalidState);
+    expect((again.data as { reason: string }).reason).toBe('invite_exhausted');
+  });
+
+  it('collapses unknown, expired and revoked codes into invite_invalid', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+
+    const unknown = errorOf(
+      await h.call(METHODS.invite.redeem, { code: 'nope', name: 'x' }),
+    );
+    expect(unknown.code).toBe(JsonRpcErrorCode.NotFound);
+    expect((unknown.data as { reason: string }).reason).toBe('invite_invalid');
+
+    // Revoked and expired are indistinguishable from unknown on purpose.
+    h.repos.invites.revoke(created.invite.inviteId, CLOCK);
+    const revoked = errorOf(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'x' }),
+    );
+    expect((revoked.data as { reason: string }).reason).toBe('invite_invalid');
+
+    const second = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    h.advance(48 * 60 * 60 * 1000);
+    const expired = errorOf(
+      await h.call(METHODS.invite.redeem, { code: second.invite.code, name: 'x' }),
+    );
+    expect(expired.code).toBe(JsonRpcErrorCode.NotFound);
+    expect((expired.data as { reason: string }).reason).toBe('invite_invalid');
+  });
+
+  it('honours maxUses for multi-seat links', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { role: 'agent', maxUses: 2 },
+        adminCtx(admin.agentId),
+      ),
+    );
+
+    resultOf(await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'one' }));
+    resultOf(await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'two' }));
+    const third = errorOf(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'three' }),
+    );
+    expect((third.data as { reason: string }).reason).toBe('invite_exhausted');
+  });
+
+  it('rejects a name that is already taken', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+
+    const error = errorOf(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'root' }),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.InvalidParams);
+  });
+
+  it('throttles bulk redemption per remote address', async () => {
+    const h = makeHarness({ redemptionMax: 2 });
+
+    const first = errorOf(
+      await h.call(
+        METHODS.invite.redeem,
+        { code: 'nope', name: 'a' },
+        { remoteAddress: '10.0.0.9' },
+      ),
+    );
+    expect(first.code).toBe(JsonRpcErrorCode.NotFound);
+    await h.call(METHODS.invite.redeem, { code: 'nope', name: 'b' }, { remoteAddress: '10.0.0.9' });
+    const third = errorOf(
+      await h.call(
+        METHODS.invite.redeem,
+        { code: 'nope', name: 'c' },
+        { remoteAddress: '10.0.0.9' },
+      ),
+    );
+    expect(third.code).toBe(JsonRpcErrorCode.RateLimited);
+  });
+});
+
+describe('agent.disable', () => {
+  it('blocks secret login and every request carrying an old token', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    const creds = resultOf<Credentials>(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'worker' }),
+    );
+    const auth = resultOf<{ token: string }>(
+      await h.call(METHODS.agent.authenticate, { agentId: creds.agentId, secret: creds.secret }),
+    );
+
+    const disabled = resultOf<{ disabled: boolean; disabledAt: number }>(
+      await h.call(
+        METHODS.agent.disable,
+        { agentId: creds.agentId, reason: 'rotation' },
+        adminCtx(admin.agentId),
+      ),
+    );
+    expect(disabled.disabled).toBe(true);
+
+    // 1) secret login is refused
+    const login = errorOf(
+      await h.call(METHODS.agent.authenticate, { agentId: creds.agentId, secret: creds.secret }),
+    );
+    expect(login.code).toBe(JsonRpcErrorCode.Forbidden);
+    expect((login.data as { reason: string }).reason).toBe('account_disabled');
+
+    // 2) the token minted before the disable buys nothing
+    const stale = errorOf(await h.call(METHODS.agent.list, {}, tokenCtx(auth.token)));
+    expect(stale.code).toBe(JsonRpcErrorCode.Forbidden);
+
+    // 3) refresh from that token is refused as well
+    const refresh = errorOf(
+      await h.call(
+        METHODS.agent.authenticate,
+        { agentId: creds.agentId },
+        { auth: { agentId: creds.agentId, role: 'agent', workspaceId: 'default' } },
+      ),
+    );
+    expect(refresh.code).toBe(JsonRpcErrorCode.Forbidden);
+  });
+
+  it('refuses self-disable and admin-vs-admin by a workspace admin', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const other = h.accounts.seedAdmin({ name: 'root2' });
+
+    const self = errorOf(
+      await h.call(METHODS.agent.disable, { agentId: admin.agentId }, adminCtx(admin.agentId)),
+    );
+    expect(self.code).toBe(JsonRpcErrorCode.Forbidden);
+
+    const crossAdmin = errorOf(
+      await h.call(
+        METHODS.agent.disable,
+        { agentId: other.agentId },
+        adminCtx('agt_tenant_admin', 'workspace_admin'),
+      ),
+    );
+    // A tenant admin may not touch a platform admin's account.
+    expect(crossAdmin.code).toBe(JsonRpcErrorCode.Forbidden);
+  });
+
+  it('is idempotent and keeps the first timestamp', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    const creds = resultOf<Credentials>(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'worker' }),
+    );
+
+    const first = resultOf<{ disabledAt: number }>(
+      await h.call(METHODS.agent.disable, { agentId: creds.agentId }, adminCtx(admin.agentId)),
+    );
+    h.advance(60_000);
+    const second = resultOf<{ disabledAt: number }>(
+      await h.call(METHODS.agent.disable, { agentId: creds.agentId }, adminCtx(admin.agentId)),
+    );
+    expect(second.disabledAt).toBe(first.disabledAt);
+  });
+});
+
+describe('REGISTER_MODE', () => {
+  it('invite-only closes anonymous register but keeps redemption working', async () => {
+    const h = makeHarness({ registerMode: 'invite-only' });
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const closed = errorOf(
+      await h.call(METHODS.agent.register, { name: 'freeloader' }),
+    );
+    expect(closed.code).toBe(JsonRpcErrorCode.Forbidden);
+    expect((closed.data as { reason: string }).reason).toBe('registration_closed');
+
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    const creds = resultOf<Credentials>(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'invited' }),
+    );
+    expect(creds.agentId.length).toBeGreaterThan(0);
+  });
+
+  it('open mode keeps the legacy self-registration path', async () => {
+    const h = makeHarness();
+    const registered = resultOf<{ agentId: string }>(
+      await h.call(METHODS.agent.register, { name: 'anyone' }),
+    );
+    expect(registered.agentId.length).toBeGreaterThan(0);
+  });
+});
+
+describe('invite.list / invite.revoke', () => {
+  let h: Harness;
+  let admin: { agentId: string };
+
+  beforeEach(() => {
+    h = makeHarness();
+    admin = h.accounts.seedAdmin({ name: 'root' });
+  });
+
+  it('lists invites with their live status and hides nothing from an admin', async () => {
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    h.repos.invites.revoke(created.invite.inviteId, CLOCK);
+
+    const list = resultOf<{ invites: InviteView[] }>(
+      await h.call(METHODS.invite.list, {}, adminCtx(admin.agentId)),
+    );
+    expect(list.invites).toHaveLength(1);
+    expect(list.invites[0]?.status).toBe('revoked');
+  });
+
+  it('revoke is idempotent', async () => {
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent' }, adminCtx(admin.agentId)),
+    );
+    const first = resultOf<{ revoked: boolean }>(
+      await h.call(METHODS.invite.revoke, { inviteId: created.invite.inviteId }, adminCtx(admin.agentId)),
+    );
+    const second = resultOf<{ revoked: boolean }>(
+      await h.call(METHODS.invite.revoke, { inviteId: created.invite.inviteId }, adminCtx(admin.agentId)),
+    );
+    expect(first.revoked).toBe(true);
+    expect(second.revoked).toBe(false);
+  });
+});

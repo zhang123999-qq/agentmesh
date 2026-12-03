@@ -45,6 +45,7 @@ import {
   JsonRpcErrorCode,
   METHODS,
   ProtocolError,
+  agentDisableParamsSchema,
   isAccountRole,
 } from '@agentmesh/protocol';
 import { aggregateIdOf } from '@agentmesh/core';
@@ -63,13 +64,17 @@ import {
   type AuthRateLimitConfig,
 } from '../auth/rate-limit.js';
 import type { AuthContext, Role } from '../auth/roles.js';
-import { ACCOUNT_LIST_ROLES, requireRole } from '../auth/roles.js';
+import { ACCOUNT_LIST_ROLES, WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
 import type { TokenService } from '../auth/token.js';
 import type { HandlerRegistry } from '../registry.js';
+import type { RegisterMode } from '../config.js';
 
 /** Longest accepted account name / owner / skill label. */
 const MAX_LABEL_LENGTH = 64;
 const MAX_SKILLS = 32;
+
+/** Registration policy: `open` = anyone may register (current behaviour). */
+export type { RegisterMode };
 
 export interface AccountsModuleOptions {
   /** Connection used to wrap `INSERT + event append` in one transaction. */
@@ -99,6 +104,13 @@ export interface AccountsModuleOptions {
   readonly idFactory?: () => string;
   /** Injectable clock for deterministic timestamps. */
   readonly clock?: () => number;
+  /**
+   * `REGISTER_MODE` (config). `invite-only` rejects anonymous
+   * `agent.register` (no `inviteCode`) with `-32002 registration_closed`;
+   * redemption via `invite.redeem` is unaffected. Defaults to `open` so
+   * existing deployments and tests keep working.
+   */
+  readonly registerMode?: RegisterMode;
 }
 
 export interface RegisterAccountInput {
@@ -147,6 +159,8 @@ export interface AccountView {
   readonly skills: string[];
   readonly role: Role;
   readonly createdAt: number;
+  /** Epoch ms when disabled; `null` = usable (P1 `agent.disable`). */
+  readonly disabledAt: number | null;
 }
 
 export interface AuthenticatedAccount {
@@ -241,6 +255,11 @@ export class RegistrationLimiter {
 
   has(key: string): boolean {
     return this.#hits.has(key);
+  }
+
+  /** Forget one bucket (used after a successful redemption/registration). */
+  reset(key: string): void {
+    this.#hits.delete(key);
   }
 
   check(key: string): { allowed: true } | { allowed: false; retryAfterMs: number } {
@@ -436,6 +455,7 @@ export class AccountsService {
   readonly #limiter: AuthFailureLimiter;
   readonly #registerLimiter: RegistrationLimiter;
   readonly #workspaces: WorkspacesDao | undefined;
+  readonly #registerMode: RegisterMode;
 
   constructor(options: AccountsModuleOptions) {
     this.#db = options.db;
@@ -455,6 +475,7 @@ export class AccountsService {
       options.registerLimiter ??
       new RegistrationLimiter({ ...options.registerRateLimit, clock: this.#clock });
     this.#workspaces = options.workspaces;
+    this.#registerMode = options.registerMode ?? 'open';
   }
 
   /** The authenticate throttler (exposed for diagnostics/tests). */
@@ -495,6 +516,15 @@ export class AccountsService {
     if (options.remoteAddress !== undefined) {
       const decision = this.#registerLimiter.check(options.remoteAddress);
       if (!decision.allowed) throw tooManyRegistrations(decision.retryAfterMs);
+    }
+    // `REGISTER_MODE=invite-only`: the anonymous write is closed, but redemption
+    // (`invite.redeem`) still provisions accounts through its own path.
+    if (options.viaInvite !== true && this.#registerMode === 'invite-only') {
+      throw new ProtocolError(
+        JsonRpcErrorCode.Forbidden,
+        'anonymous registration is disabled; ask an admin for an invite link',
+        { reason: 'registration_closed' },
+      );
     }
     const role: Role = input.role ?? 'agent';
     if (!isAccountRole(role)) {
@@ -749,6 +779,16 @@ export class AccountsService {
     if (workspace !== undefined && workspace.disabledAt !== null) {
       throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'workspace is disabled');
     }
+    // `agent.disable` (P1): a suspended account cannot log in with its secret
+    // *and* cannot refresh an existing token. Both paths land here, which is
+    // why this check sits before the refresh-vs-secret branch. Per-request
+    // enforcement lives in the dispatcher guard (see app.ts).
+    if (account.disabledAt !== null) {
+      throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account is disabled', {
+        reason: 'account_disabled',
+        disabledAt: account.disabledAt,
+      });
+    }
     const key = `account:${account.id}`;
     // A verified token may refresh only its own identity; it is never proof of
     // another account's identity. It also proves the identity, so it resets
@@ -816,6 +856,61 @@ export class AccountsService {
     };
   }
 
+  /**
+   * Suspend an account (`agent.disable`, P1).
+   *
+   * Idempotent: disabling an already-disabled account returns the original
+   * timestamp instead of overwriting the audit trail. Guard rails mirror the
+   * trust model — nobody can disable themselves (that would strand the last
+   * admin mid-session), and only a platform `admin` may disable another
+   * `admin`; a `workspace_admin` can only act on its own tenant's non-admins.
+   *
+   * Enforcement is not in this method: `authenticate` rejects disabled
+   * accounts (secret + refresh) and the dispatcher's account guard rejects
+   * every request carrying a token for one.
+   */
+  disable(
+    input: { readonly agentId: string; readonly reason?: string },
+    actor: AuthContext,
+    workspaceId: string = this.#workspaceId,
+  ): { agentId: string; disabledAt: number } {
+    const target = this.#accounts.get(input.agentId, workspaceId);
+    if (target === undefined) {
+      throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+    }
+    if (target.id === actor.agentId) {
+      throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'cannot disable your own account');
+    }
+    if (target.role === 'admin' && actor.role !== 'admin') {
+      throw new ProtocolError(
+        JsonRpcErrorCode.Forbidden,
+        'only a platform admin can disable a platform admin',
+      );
+    }
+    if (target.disabledAt !== null) {
+      return { agentId: target.id, disabledAt: target.disabledAt };
+    }
+    const at = this.#clock();
+    withTransaction(this.#db, () => {
+      if (!this.#accounts.disable(target.id, at, target.workspaceId)) {
+        throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+      }
+      this.#events.append({
+        aggregateId: aggregateIdOf('account', target.id),
+        type: 'account.disabled',
+        payload: {
+          agentId: target.id,
+          at,
+          byAgentId: actor.agentId,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        },
+        ts: at,
+        workspaceId: target.workspaceId,
+      });
+    });
+    return { agentId: target.id, disabledAt: at };
+  }
+
   /** Agent id must be unique; regenerate on the (astronomically unlikely) clash. */
   #nextId(): string {
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -853,6 +948,7 @@ function toAccountView(account: Account): AccountView {
     skills: [...account.skills],
     role: account.role,
     createdAt: account.createdAt,
+    disabledAt: account.disabledAt,
   };
 }
 
@@ -953,6 +1049,29 @@ export function registerAccountsModule(
       );
     },
     { description: 'List agent accounts (requires admin or agent role)' },
+  );
+
+  registry.registerHandler(
+    METHODS.agent.disable,
+    async (ctx, params) => {
+      const auth = requireRole(ctx, WORKSPACE_ADMIN_ROLES);
+      const parsed = agentDisableParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'agent.disable params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = service.disable(parsed.data, auth, ctx.workspaceId);
+      ctx.logger.info({
+        agentId: result.agentId,
+        byAgentId: auth.agentId,
+        msg: 'account.disabled',
+      });
+      return { disabled: true as const, ...result };
+    },
+    { description: 'Suspend an account — blocks login, refresh and every request' },
   );
 
   return service;

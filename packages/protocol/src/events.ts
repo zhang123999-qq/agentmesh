@@ -65,6 +65,7 @@ export const NOTIFICATION_EVENT_TYPES = [
 export const DOMAIN_ONLY_EVENT_TYPES = [
   'account.registered',
   'account.authenticated',
+  'account.disabled',
   'channel.created',
   'channel.member.joined',
   'channel.member.left',
@@ -295,6 +296,11 @@ export const accountRegisteredPayloadSchema = z.object({
    * reversible and is never exposed by the roster or any response.
    */
   secretHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  /**
+   * Invite that authorised this registration (`invite.redeem`). Absent for
+   * self-registration and for seeded admins.
+   */
+  inviteId: z.string().min(1).optional(),
 });
 export type AccountRegisteredPayload = z.infer<typeof accountRegisteredPayloadSchema>;
 
@@ -306,6 +312,19 @@ export const accountAuthenticatedPayloadSchema = z.object({
 export type AccountAuthenticatedPayload = z.infer<
   typeof accountAuthenticatedPayloadSchema
 >;
+
+/**
+ * Written by `agent.disable`. `disabled_at` in the accounts table is the
+ * enforcement truth; this event is the audit trail (who disabled whom, when).
+ */
+export const accountDisabledPayloadSchema = z.object({
+  agentId: z.string().min(1),
+  at: z.number().int().nonnegative(),
+  /** Admin that performed the disable. */
+  byAgentId: z.string().min(1).optional(),
+  reason: z.string().min(1).max(200).optional(),
+});
+export type AccountDisabledPayload = z.infer<typeof accountDisabledPayloadSchema>;
 
 // ---------------------------------------------------------------------------
 // Channel / message / task (domain-only) event payloads
@@ -453,6 +472,7 @@ export type TaskCompactionCompletedPayload = z.infer<
 export const domainEventPayloadSchemas = {
   'account.registered': accountRegisteredPayloadSchema,
   'account.authenticated': accountAuthenticatedPayloadSchema,
+  'account.disabled': accountDisabledPayloadSchema,
   'channel.created': channelCreatedPayloadSchema,
   'channel.member.joined': channelMemberJoinedPayloadSchema,
   'channel.member.left': channelMemberLeftPayloadSchema,

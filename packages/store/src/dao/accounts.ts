@@ -11,6 +11,8 @@ export interface Account {
   role: AccountRole;
   createdAt: number;
   workspaceId: string;
+  /** Epoch ms when an admin disabled the account; `null` = active. */
+  disabledAt: number | null;
 }
 
 export interface CreateAccountInput {
@@ -42,6 +44,7 @@ interface AccountRow {
   role: string;
   created_at: number;
   workspace_id: string;
+  disabled_at?: number | null;
 }
 
 function mapAccount(row: AccountRow): Account {
@@ -53,6 +56,7 @@ function mapAccount(row: AccountRow): Account {
     role: row.role as AccountRole,
     createdAt: row.created_at,
     workspaceId: row.workspace_id,
+    disabledAt: row.disabled_at ?? null,
   };
 }
 
@@ -206,6 +210,46 @@ export class AccountsDao {
       .prepare('DELETE FROM accounts WHERE id = ? AND workspace_id = ?')
       .run(id, workspaceId);
     return result.changes > 0;
+  }
+
+  /**
+   * Mark an account disabled (idempotent: the first timestamp wins, so the
+   * audit trail records when it actually stopped being usable).
+   *
+   * Returns `true` when the row exists and is now disabled; `false` when the
+   * row is absent.
+   */
+  disable(id: string, disabledAt: number = Date.now(), workspaceId?: string): boolean {
+    const scoped = workspaceId !== undefined;
+    const result = scoped
+      ? this.db
+          .prepare(
+            'UPDATE accounts SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ? AND workspace_id = ?',
+          )
+          .run(disabledAt, id, workspaceId)
+      : this.db
+          .prepare('UPDATE accounts SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?')
+          .run(disabledAt, id);
+    return result.changes > 0;
+  }
+
+  /** Re-enable an account (admin recovery path; clears the marker). */
+  enable(id: string, workspaceId?: string): boolean {
+    const result =
+      workspaceId === undefined
+        ? this.db.prepare('UPDATE accounts SET disabled_at = NULL WHERE id = ?').run(id)
+        : this.db
+            .prepare('UPDATE accounts SET disabled_at = NULL WHERE id = ? AND workspace_id = ?')
+            .run(id, workspaceId);
+    return result.changes > 0;
+  }
+
+  /** Cheap per-request guard: is this account disabled? Unknown ids are active. */
+  isDisabled(id: string): boolean {
+    const row = this.db
+      .prepare('SELECT disabled_at FROM accounts WHERE id = ?')
+      .get(id) as { disabled_at: number | null } | undefined;
+    return row !== undefined && row.disabled_at !== null;
   }
 
   count(workspaceId: string = DEFAULT_WORKSPACE_ID): number {

@@ -23,6 +23,7 @@ describe('AccountsDao', () => {
       role: 'agent',
       createdAt: 1_000,
       workspaceId: DEFAULT_WORKSPACE_ID,
+      disabledAt: null,
     });
 
     expect(repos.accounts.get('agt_1')).toEqual(created);

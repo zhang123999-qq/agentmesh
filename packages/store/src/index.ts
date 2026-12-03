@@ -31,6 +31,7 @@ export * from './dao/events.js';
 export * from './dao/snapshots.js';
 export * from './dao/workspaces.js';
 export * from './dao/revoked-tokens.js';
+export * from './dao/invites.js';
 
 import { openDatabase, type AgentMeshDatabase } from './db.js';
 import { runMigrations } from './migrations.js';
@@ -44,6 +45,7 @@ import { TaskBidsDao } from './dao/task-bids.js';
 import { TasksDao } from './dao/tasks.js';
 import { WorkspacesDao } from './dao/workspaces.js';
 import { RevokedTokensDao } from './dao/revoked-tokens.js';
+import { InvitesDao } from './dao/invites.js';
 
 /** All DAOs wired to one database handle. */
 export interface Repositories {
@@ -57,6 +59,7 @@ export interface Repositories {
   snapshots: SnapshotsDao;
   workspaces: WorkspacesDao;
   revokedTokens: RevokedTokensDao;
+  invites: InvitesDao;
 }
 
 /** Build every DAO for a database handle (cheap: DAOs only hold the handle). */
@@ -72,6 +75,7 @@ export function createRepositories(db: AgentMeshDatabase): Repositories {
     snapshots: new SnapshotsDao(db),
     workspaces: new WorkspacesDao(db),
     revokedTokens: new RevokedTokensDao(db),
+    invites: new InvitesDao(db),
   };
 }
 

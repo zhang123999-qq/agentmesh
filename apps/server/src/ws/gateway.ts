@@ -104,6 +104,7 @@ import {
 export const ANONYMOUS_WS_METHODS: readonly string[] = [
   METHODS.agent.register,
   METHODS.agent.authenticate,
+  METHODS.invite.redeem,
 ];
 
 /**

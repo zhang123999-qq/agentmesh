@@ -59,6 +59,20 @@ export const DEFAULT_JWT_ISSUER = 'agentmesh';
 
 /** Self-service `role: "admin"` registration is off unless explicitly enabled. */
 export const DEFAULT_ALLOW_ADMIN_SELF_REGISTER = false;
+
+/**
+ * Registration policy (`REGISTER_MODE`).
+ *
+ * - `open` (default): `agent.register` accepts anonymous callers, exactly as
+ *   before this flag existed — keeping the 858-test baseline meaningful.
+ * - `invite-only`: anonymous registration is refused (`-32002
+ *   registration_closed`) and accounts are only created through
+ *   `invite.redeem`. Bootstrap is unaffected: `seed:admin` writes directly via
+ *   `AccountsService.seedAdmin()`, never through the RPC.
+ */
+export const REGISTER_MODES = ['open', 'invite-only'] as const;
+export type RegisterMode = (typeof REGISTER_MODES)[number];
+export const DEFAULT_REGISTER_MODE: RegisterMode = 'open';
 /** Demo mode forces the deterministic exploration branch (US-009/US-017). */
 export const DEFAULT_DEMO_MODE = false;
 
@@ -152,6 +166,8 @@ export interface ServerConfig {
   readonly jwtIssuer: string;
   /** Allow `agent.register` to mint an `admin` role (default false). */
   readonly allowAdminSelfRegister: boolean;
+  /** Registration policy: `open` (default) or `invite-only` (P1). */
+  readonly registerMode: RegisterMode;
   /** Force `AlwaysExploreForDemo` for deterministic demo runs. */
   readonly demoMode: boolean;
   /** Failed `agent.authenticate` attempts tolerated per identity per window. */
@@ -266,6 +282,18 @@ function parseLogLevel(raw: string | undefined): LogLevel {
     );
   }
   return value;
+}
+
+function parseRegisterMode(raw: string | undefined): RegisterMode {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_REGISTER_MODE;
+  const value = raw.trim().toLowerCase();
+  if (!(REGISTER_MODES as readonly string[]).includes(value)) {
+    throw new ConfigError(
+      `REGISTER_MODE must be one of ${REGISTER_MODES.join(', ')}, got "${raw.trim()}"`,
+      'REGISTER_MODE',
+    );
+  }
+  return value as RegisterMode;
 }
 
 const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
@@ -488,6 +516,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       DEFAULT_ALLOW_ADMIN_SELF_REGISTER,
     ),
     demoMode: parseBoolean(env.DEMO_MODE, 'DEMO_MODE', DEFAULT_DEMO_MODE),
+    registerMode: parseRegisterMode(env.REGISTER_MODE),
     authMaxFailedAttempts: parsePositiveInt(
       env.AUTH_MAX_FAILED_ATTEMPTS,
       'AUTH_MAX_FAILED_ATTEMPTS',
@@ -636,6 +665,11 @@ export function describeSecurityWarnings(config: ServerConfig): string[] {
       'ALLOW_ADMIN_SELF_REGISTER is enabled in production; any anonymous client can mint an admin',
     );
   }
+  if (config.registerMode === 'open' && config.isProduction) {
+    warnings.push(
+      'REGISTER_MODE=open in production; anyone who can reach the endpoint may create an agent account (set invite-only)',
+    );
+  }
   return warnings;
 }
 
@@ -654,6 +688,7 @@ export function describeConfig(config: ServerConfig): Record<string, unknown> {
     jwtExpiresInSeconds: config.jwtExpiresInSeconds,
     allowAdminSelfRegister: config.allowAdminSelfRegister,
     demoMode: config.demoMode,
+    registerMode: config.registerMode,
     authMaxFailedAttempts: config.authMaxFailedAttempts,
     authFailWindowSeconds: config.authFailWindowSeconds,
     authLockoutSeconds: config.authLockoutSeconds,

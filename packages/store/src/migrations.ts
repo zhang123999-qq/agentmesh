@@ -353,6 +353,42 @@ CREATE INDEX IF NOT EXISTS idx_revoked_tokens_workspace ON revoked_tokens(worksp
 
 
 
+/**
+ * v12 — one-shot invites + account suspension.
+ *
+ * `invites` is the durable half of the onboarding flow: an admin mints a row,
+ * the code is the only secret, and redemption is a single atomic
+ * `UPDATE ... SET uses = uses + 1 WHERE uses < max_uses AND ...` (see
+ * `InvitesDao.consume`) so a race cannot over-spend a one-shot link.
+ *
+ * `accounts.disabled_at` is the enforcement truth for `agent.disable`: the
+ * column is checked on secret login, on token refresh, and per request
+ * (dispatcher guard). A nullable timestamp keeps the audit trail (when) without
+ * deleting the row, so channel history and events stay referentially intact.
+ */
+const INVITES_SQL = `
+CREATE TABLE IF NOT EXISTS invites (
+  id                TEXT PRIMARY KEY,
+  code              TEXT NOT NULL,
+  workspace_id      TEXT NOT NULL DEFAULT '${DEFAULT_WORKSPACE_ID}',
+  role              TEXT NOT NULL DEFAULT 'agent',
+  preset            TEXT NOT NULL DEFAULT 'custom',
+  skills            TEXT NOT NULL DEFAULT '[]',
+  channel_ids       TEXT NOT NULL DEFAULT '[]',
+  max_uses          INTEGER NOT NULL DEFAULT 1,
+  uses              INTEGER NOT NULL DEFAULT 0,
+  expires_at        INTEGER NOT NULL,
+  created_by        TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  revoked_at        INTEGER,
+  last_redeemed_at  INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_invites_code ON invites(code);
+CREATE INDEX IF NOT EXISTS idx_invites_workspace ON invites(workspace_id, created_at);
+`;
+
+const ACCOUNT_DISABLED_AT_SQL = 'ALTER TABLE accounts ADD COLUMN disabled_at INTEGER';
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -461,6 +497,16 @@ export const MIGRATIONS: readonly Migration[] = [
     up: (db) => {
       // US-021D follow-up: persist token revocations so they survive restarts.
       db.exec(REVOKED_TOKENS_SQL);
+    },
+  },
+  {
+    version: 12,
+    name: 'agent_invites',
+    up: (db) => {
+      db.exec(INVITES_SQL);
+      if (!hasColumn(db, 'accounts', 'disabled_at')) {
+        db.exec(ACCOUNT_DISABLED_AT_SQL);
+      }
     },
   },
 ];

@@ -468,7 +468,7 @@ describe('agent.list authorisation', () => {
       for (const entry of roster.accounts) {
         expect(entry).not.toHaveProperty('token');
         expect(Object.keys(entry).sort()).toEqual(
-          ['agentId', 'createdAt', 'name', 'owner', 'role', 'skills'].sort(),
+          ['agentId', 'createdAt', 'disabledAt', 'name', 'owner', 'role', 'skills'].sort(),
         );
       }
     }
@@ -750,6 +750,8 @@ describe('HTTP transport wiring', () => {
 
     expect(app.registry.listMethods()).toEqual([
       METHODS.agent.authenticate,
+      // P1: suspension + one-shot invites register alongside the account module.
+      METHODS.agent.disable,
       METHODS.agent.list,
       METHODS.agent.register,
       // US-021D token revocation (registers with a store-wired server).
@@ -759,6 +761,11 @@ describe('HTTP transport wiring', () => {
       METHODS.channel.join,
       METHODS.channel.leave,
       METHODS.channel.list,
+      // P1: one-shot invites register with a store-wired server.
+      METHODS.invite.create,
+      METHODS.invite.list,
+      METHODS.invite.redeem,
+      METHODS.invite.revoke,
       METHODS.message.history,
       METHODS.message.send,
       // US-020 system module (registers when store is wired).

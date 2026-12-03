@@ -19,7 +19,7 @@
  */
 
 import { EventStore } from '@agentmesh/core';
-import { PROTOCOL_VERSION } from '@agentmesh/protocol';
+import { JsonRpcErrorCode, PROTOCOL_VERSION, ProtocolError } from '@agentmesh/protocol';
 import { type AgentMeshDatabase, type Repositories } from '@agentmesh/store';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
@@ -51,6 +51,7 @@ import {
 import { registerSystemModule } from './modules/system.js';
 import { HashChainMonitor } from './modules/hash-chain.js';
 import { registerRevocationModule } from './modules/revocation.js';
+import { registerInviteModule, type InviteModuleOptions, type InvitesService } from './modules/invites.js';
 import { registerWorkspaceModule } from './modules/workspace.js';
 import { MetricsRegistry } from './metrics.js';
 import { TokenRevocationRegistry } from './auth/revocation.js';
@@ -100,6 +101,16 @@ export interface BuildServerOptions {
   readonly channels?: Omit<
     ChannelsModuleOptions,
     'db' | 'channels' | 'members' | 'messages' | 'events' | 'fanout' | 'workspaceId'
+  >;
+  /**
+   * Register the `invite.*` module (P1). Default: on whenever a store is wired.
+   * Turn off when the caller installs its own invite stubs.
+   */
+  readonly registerInvites?: boolean;
+  /** Invite-module overrides (id/code factory, clock, limiters) — for tests. */
+  readonly invites?: Omit<
+    InviteModuleOptions,
+    'db' | 'accounts' | 'invites' | 'channels' | 'members' | 'events' | 'workspaces'
   >;
   /**
    * Register the task module (US-008). Default: on whenever a store is wired.
@@ -158,6 +169,8 @@ declare module 'fastify' {
     channels?: ChannelsService;
     /** Task lifecycle service, present when the US-008 module is registered. */
     tasks?: TasksService;
+    /** Invite service, present when the P1 module is registered. */
+    invites?: InvitesService;
     /** Event hash-chain monitor, present when a store is wired (US-021C). */
     hashChain?: HashChainMonitor;
     /** WebSocket gateway, present when a store is wired. */
@@ -211,6 +224,17 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
     logger,
     workspaceId: 'default',
     tokenVerifier: (token) => tokens.verify(token),
+    // `agent.disable` (P1): a suspended account is rejected on its next
+    // request even while it still holds an unexpired token. This guard sees
+    // both transports — HTTP bearer tokens and sockets authenticated at
+    // upgrade — so no third enforcement point is needed.
+    accountGuard: (auth) => {
+      if (options.store?.repos.accounts.isDisabled(auth.agentId) === true) {
+        throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account is disabled', {
+          reason: 'account_disabled',
+        });
+      }
+    },
     metrics,
     workspaceRateLimiter: {
       ratePerSecond: config.workspaceRateLimitPerSecond,
@@ -269,6 +293,7 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           tokens,
           workspaceId: 'default',
           allowAdminSelfRegister: config.allowAdminSelfRegister,
+          registerMode: config.registerMode,
           workspaces: store.repos.workspaces,
           authRateLimit: {
             maxFailedAttempts: config.authMaxFailedAttempts,
@@ -281,6 +306,25 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
     }
     if (options.registerWorkspace !== false) {
       registerWorkspaceModule(registry, { workspaces: store.repos.workspaces, logger });
+    }
+    if (options.registerInvites !== false) {
+      // Shares the account/channel DAOs so redemption writes go through the
+      // same event feed the WS gateway subscribes to.
+      app.decorate(
+        'invites',
+        registerInviteModule(registry, {
+          ...options.invites,
+          db: store.db,
+          accounts: store.repos.accounts,
+          invites: store.repos.invites,
+          channels: store.repos.channels,
+          members: store.repos.channelMembers,
+          workspaces: store.repos.workspaces,
+          events: new EventStore(store.db, { workspaceId: 'default' }, store.repos.events),
+          workspaceId: 'default',
+          logger,
+        }),
+      );
     }
   }
 

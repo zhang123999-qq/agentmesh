@@ -11,6 +11,9 @@ export default function HomePage() {
   const pathname = usePathname();
 
   useEffect(() => {
+    // `/join` is a landing surface in its own right: it must survive an App
+    // Links launch, so nothing here may bounce it to /chat or /login.
+    if (pathname === '/join' || pathname.startsWith('/join/')) return;
     // The APK is chat-only: land straight on the chat surface.
     if (isNativeShell()) {
       router.replace('/chat');

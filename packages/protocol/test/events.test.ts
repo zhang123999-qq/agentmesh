@@ -171,7 +171,7 @@ describe('domain event notification', () => {
       const schema = getDomainEventPayloadSchema(type);
       expect(schema, type).toBeDefined();
     }
-    expect(DOMAIN_ONLY_EVENT_TYPES).toHaveLength(11);
+    expect(DOMAIN_ONLY_EVENT_TYPES).toHaveLength(12);
   });
 
   it('classifies notification vs domain-only types without overlap', () => {

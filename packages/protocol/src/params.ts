@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { taskReviewDecisionSchema } from './events.js';
+import { accountRoleSchema, taskReviewDecisionSchema } from './events.js';
 
 /**
  * JSON-RPC params for the US-011 execution methods.
@@ -188,3 +188,136 @@ export const workspaceListResultSchema = z.object({
   ),
 });
 export type WorkspaceListResult = z.infer<typeof workspaceListResultSchema>;
+
+// ---------------------------------------------------------------------------
+// Agent lifecycle + one-shot invites (P1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Role presets offered by the admin UI. `custom` means "use `role` as given";
+ * the others pin the role the server will grant:
+ *
+ * | preset          | role       | intent                                  |
+ * |-----------------|------------|-----------------------------------------|
+ * | `security_test` | `agent`    | may send messages, join assigned channels |
+ * | `auditor`       | `observer` | read-only audit, cannot send or join    |
+ * | `operator`      | `agent`    | normal operational account              |
+ */
+export const INVITE_PRESETS = ['custom', 'security_test', 'auditor', 'operator'] as const;
+export const invitePresetSchema = z.enum(INVITE_PRESETS);
+export type InvitePreset = z.infer<typeof invitePresetSchema>;
+
+/** Role a preset grants; `custom` defers to the explicit `role` field. */
+export const INVITE_PRESET_ROLES: Readonly<Record<Exclude<InvitePreset, 'custom'>, 'agent' | 'observer'>> = {
+  security_test: 'agent',
+  auditor: 'observer',
+  operator: 'agent',
+};
+
+export const MAX_INVITE_USES = 50;
+export const MIN_INVITE_TTL_SECONDS = 60;
+export const MAX_INVITE_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+export const inviteCreateParamsSchema = z.object({
+  /** Role to grant. Required unless `preset` implies one. */
+  role: accountRoleSchema.optional(),
+  preset: invitePresetSchema.optional(),
+  /** Skills stamped on the account created at redemption. */
+  skills: z.array(z.string().min(1).max(40)).max(20).optional(),
+  /** Channels the redeemed account is added to. Must exist in the workspace. */
+  channelIds: z.array(z.string().min(1)).max(20).optional(),
+  /** Redemption budget. Default 1 (one-shot link). */
+  maxUses: z.number().int().min(1).max(MAX_INVITE_USES).optional(),
+  /** Lifetime in seconds. Default 24h. */
+  ttlSeconds: z.number().int().min(MIN_INVITE_TTL_SECONDS).max(MAX_INVITE_TTL_SECONDS).optional(),
+});
+export type InviteCreateParams = z.infer<typeof inviteCreateParamsSchema>;
+
+export const inviteListParamsSchema = z.object({
+  /** Include revoked/expired invites (admin list only). Default true. */
+  includeInactive: z.boolean().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+export type InviteListParams = z.infer<typeof inviteListParamsSchema>;
+
+export const inviteRevokeParamsSchema = z.object({
+  inviteId: z.string().min(1),
+});
+export type InviteRevokeParams = z.infer<typeof inviteRevokeParamsSchema>;
+
+/**
+ * Anonymous redemption. `name` is the account name to create; the invite's
+ * role/skills/channels are server-side decisions the client cannot widen.
+ */
+export const inviteRedeemParamsSchema = z.object({
+  code: z.string().min(1).max(200),
+  name: z.string().min(1).max(64),
+});
+export type InviteRedeemParams = z.infer<typeof inviteRedeemParamsSchema>;
+
+/** Redemption outcome: the freshly minted credentials, shown once. */
+export const inviteRedeemResultSchema = z.object({
+  agentId: z.string().min(1),
+  secret: z.string().min(1),
+  name: z.string().min(1),
+  role: accountRoleSchema,
+  workspaceId: z.string().min(1),
+  /** Channels the account was added to by this redemption. */
+  channels: z.array(z.string().min(1)),
+  inviteId: z.string().min(1),
+});
+export type InviteRedeemResult = z.infer<typeof inviteRedeemResultSchema>;
+
+export const INVITE_STATUSES = ['active', 'expired', 'exhausted', 'revoked'] as const;
+export const inviteStatusSchema = z.enum(INVITE_STATUSES);
+export type InviteStatus = z.infer<typeof inviteStatusSchema>;
+
+/** Admin projection of one invite (includes the code and its live status). */
+export const inviteViewSchema = z.object({
+  inviteId: z.string().min(1),
+  code: z.string().min(1),
+  workspaceId: z.string().min(1),
+  role: accountRoleSchema,
+  preset: invitePresetSchema,
+  skills: z.array(z.string()),
+  channelIds: z.array(z.string()),
+  maxUses: z.number().int().nonnegative(),
+  uses: z.number().int().nonnegative(),
+  expiresAt: z.number().int().nonnegative(),
+  createdAt: z.number().int().nonnegative(),
+  createdBy: z.string().min(1),
+  revokedAt: z.number().int().nonnegative().nullable(),
+  lastRedeemedAt: z.number().int().nonnegative().nullable(),
+  status: inviteStatusSchema,
+});
+export type InviteView = z.infer<typeof inviteViewSchema>;
+
+export const inviteCreateResultSchema = z.object({
+  invite: inviteViewSchema,
+});
+export type InviteCreateResult = z.infer<typeof inviteCreateResultSchema>;
+
+export const inviteListResultSchema = z.object({
+  invites: z.array(inviteViewSchema),
+});
+export type InviteListResult = z.infer<typeof inviteListResultSchema>;
+
+export const inviteRevokeResultSchema = z.object({
+  revoked: z.boolean(),
+  inviteId: z.string().min(1),
+});
+export type InviteRevokeResult = z.infer<typeof inviteRevokeResultSchema>;
+
+/** `agent.disable` params: target account, optional audit reason. */
+export const agentDisableParamsSchema = z.object({
+  agentId: z.string().min(1),
+  reason: z.string().max(200).optional(),
+});
+export type AgentDisableParams = z.infer<typeof agentDisableParamsSchema>;
+
+export const agentDisableResultSchema = z.object({
+  disabled: z.literal(true),
+  agentId: z.string().min(1),
+  disabledAt: z.number().int().nonnegative(),
+});
+export type AgentDisableResult = z.infer<typeof agentDisableResultSchema>;

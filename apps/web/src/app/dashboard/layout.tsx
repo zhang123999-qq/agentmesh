@@ -9,6 +9,7 @@ import { isNativeShell } from '@/lib/native';
 
 const navigation = [
   { href: '/dashboard', label: '概览', icon: '📊' },
+  { href: '/dashboard/agents', label: '智能体', icon: '🤖' },
   { href: '/dashboard/channels', label: '频道', icon: '💬' },
   { href: '/dashboard/tasks', label: '任务', icon: '📋' },
   { href: '/dashboard/events', label: '事件流', icon: '📡' },

@@ -54,6 +54,8 @@ export interface AccountView {
   readonly skills: string[];
   readonly role: AccountRole;
   readonly createdAt: number;
+  /** Set once an admin disabled the account; it can no longer authenticate. */
+  readonly disabledAt?: number | null;
 }
 
 export interface AccountListResult {

@@ -110,6 +110,16 @@ export interface RpcDispatcherOptions {
   readonly tokenVerifier?: (token: string) => Promise<AuthContext> | AuthContext;
   /** Optional metrics sink for rpc request/duration counters (observability). */
   readonly metrics?: MetricsRegistry;
+  /**
+   * Per-request account guard, run after an identity is resolved (whether it
+   * came from the transport handshake or a bearer token).
+   *
+   * `buildServer` wires this to the `accounts.disabled_at` check so a suspended
+   * account is rejected on its **very next** request even while it still holds
+   * an unexpired token. Throwing a `ProtocolError` aborts the call; the guard
+   * sees every dispatch path, including sockets authenticated at upgrade time.
+   */
+  readonly accountGuard?: (auth: AuthContext) => void;
   /** Workspace-level rate limiter (M3). Optional; if omitted, no workspace-level limiting. */
   readonly workspaceRateLimiter?: { ratePerSecond: number; burst: number; maxEntries?: number };
 }
@@ -254,6 +264,7 @@ export class RpcDispatcher {
   readonly #tokenVerifier?: (token: string) => Promise<AuthContext> | AuthContext;
   readonly #metrics?: MetricsRegistry;
   readonly #workspaceRateLimiter?: WorkspaceRateLimiter;
+  readonly #accountGuard?: (auth: AuthContext) => void;
 
   constructor(options: RpcDispatcherOptions) {
     this.#registry = options.registry;
@@ -266,6 +277,9 @@ export class RpcDispatcher {
     }
     if (options.tokenVerifier !== undefined) {
       this.#tokenVerifier = options.tokenVerifier;
+    }
+    if (options.accountGuard !== undefined) {
+      this.#accountGuard = options.accountGuard;
     }
     if (options.workspaceRateLimiter !== undefined) {
       this.#workspaceRateLimiter = new WorkspaceRateLimiter(
@@ -616,15 +630,18 @@ export class RpcDispatcher {
     ctx: DispatchContext,
     params: unknown,
   ): Promise<{ auth?: AuthContext; error?: ProtocolError }> {
-    if (ctx.auth !== undefined) {
-      return { auth: ctx.auth };
-    }
-    const token = ctx.token ?? readTokenFromParams(params);
-    if (token === undefined || this.#tokenVerifier === undefined) {
-      return {};
-    }
     try {
-      return { auth: await this.#tokenVerifier(token) };
+      if (ctx.auth !== undefined) {
+        this.#accountGuard?.(ctx.auth);
+        return { auth: ctx.auth };
+      }
+      const token = ctx.token ?? readTokenFromParams(params);
+      if (token === undefined || this.#tokenVerifier === undefined) {
+        return {};
+      }
+      const auth = await this.#tokenVerifier(token);
+      this.#accountGuard?.(auth);
+      return { auth };
     } catch (err) {
       return {
         error:
