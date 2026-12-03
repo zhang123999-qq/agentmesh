@@ -23,6 +23,13 @@ export interface ExecutionStrategy {
   
   /** Get the test command and arguments for execution */
   getTestCommand(): { command: string; args: readonly string[] };
+
+  /**
+   * Same as {@link getTestCommand}, but with the detected file list available.
+   * Needed by strategies whose command depends on the files (Bash has to know
+   * *which* script to run).
+   */
+  getTestCommandForFiles(files: readonly string[]): { command: string; args: readonly string[] };
 }
 
 /**
@@ -42,6 +49,10 @@ abstract class BaseExecutionStrategy implements ExecutionStrategy {
   
   getTestCommand(): { command: string; args: readonly string[] } {
     return { command: this.testCommand, args: this.testArgs };
+  }
+
+  getTestCommandForFiles(_files: readonly string[]): { command: string; args: readonly string[] } {
+    return this.getTestCommand();
   }
 }
 
@@ -72,7 +83,20 @@ export class BashExecutionStrategy extends BaseExecutionStrategy {
   readonly name = 'bash';
   readonly fileExtensions = ['.sh', '.bash'] as const;
   readonly testCommand = 'bash';
+  /** Bare `bash` reads stdin, which is /dev/null in the sandbox: a no-op. */
   readonly testArgs = [] as const;
+
+  /**
+   * Run the detected script instead of a bare shell. Without this, every Bash
+   * task exited 0 without executing anything — a silent false green.
+   */
+  override getTestCommandForFiles(files: readonly string[]): { command: string; args: readonly string[] } {
+    const scripts = files
+      .filter((file) => file.endsWith('.sh') || file.endsWith('.bash'))
+      .sort();
+    if (scripts.length === 0) return { command: this.testCommand, args: this.testArgs };
+    return { command: this.testCommand, args: [scripts[0] as string] };
+  }
 }
 
 /**
@@ -136,6 +160,27 @@ export async function detectExecutionStrategy(
   try {
     const files = await fs.readdir(dirPath, { recursive: true });
     return registry.getStrategy(files);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Detect the strategy **and** the concrete command for the files in `dirPath`.
+ * Prefer this over `detectExecutionStrategy().getTestCommand()`: the Bash
+ * strategy needs the file list to know which script to execute.
+ */
+export async function detectTestCommand(
+  dirPath: string,
+  registry: ExecutionStrategyRegistry = defaultExecutionStrategyRegistry,
+): Promise<{ command: string; args: readonly string[] } | undefined> {
+  const { promises: fs } = await import('node:fs');
+
+  try {
+    const files = await fs.readdir(dirPath, { recursive: true });
+    const strategy = registry.getStrategy(files);
+    if (strategy === undefined) return undefined;
+    return strategy.getTestCommandForFiles(files);
   } catch {
     return undefined;
   }

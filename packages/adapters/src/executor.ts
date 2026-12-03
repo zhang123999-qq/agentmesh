@@ -14,7 +14,7 @@ import type {
   ExecutionStrategy,
 } from './execution-strategy.js';
 
-import { NodeExecutionStrategy, detectExecutionStrategy } from './execution-strategy.js';
+import { NodeExecutionStrategy, detectTestCommand } from './execution-strategy.js';
 
 export interface ExecutionResult {
   readonly exitCode: number | null;
@@ -91,8 +91,9 @@ export class LocalExecutor {
   ): Promise<ExecutionResult> {
     // If no command provided, auto-detect strategy
     if (!command) {
-      const strategy = await detectExecutionStrategy(cwd) ?? this.#defaultStrategy;
-      const { command: detectedCommand, args: detectedArgs } = strategy.getTestCommand();
+      const detected = await detectTestCommand(cwd);
+      const fallback = this.#defaultStrategy.getTestCommand();
+      const { command: detectedCommand, args: detectedArgs } = detected ?? fallback;
       command = detectedCommand;
       args = detectedArgs;
     }

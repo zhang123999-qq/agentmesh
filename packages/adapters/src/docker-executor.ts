@@ -23,7 +23,7 @@ import Docker from 'dockerode';
 
 import type { ExecutionResult, Executor, ExecutorOptions } from './executor.js';
 import { LocalExecutor } from './executor.js';
-import { NodeExecutionStrategy, detectExecutionStrategy } from './execution-strategy.js';
+import { detectTestCommand } from './execution-strategy.js';
 
 export type SandboxMode = 'local' | 'docker';
 
@@ -385,8 +385,7 @@ export class DockerExecutor implements Executor {
     let resolvedCommand = command;
     let resolvedArgs: readonly string[] = args;
     if (resolvedCommand.length === 0) {
-      const strategy = (await detectExecutionStrategy(cwd)) ?? new NodeExecutionStrategy();
-      const detected = strategy.getTestCommand();
+      const detected = (await detectTestCommand(cwd)) ?? { command: 'npm', args: ['test'] };
       resolvedCommand = detected.command;
       resolvedArgs = detected.args;
     }
