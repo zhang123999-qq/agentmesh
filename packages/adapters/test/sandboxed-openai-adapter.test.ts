@@ -384,7 +384,8 @@ python_functions = ["test_*"]
     const { promises: fs } = await import('node:fs');
 
     const tmpDir = resolve(tmpdirFn(), 'agentmesh-test-bash-' + Date.now());
-    
+
+    await fs.mkdir(tmpDir, { recursive: true });
     await fs.writeFile(join(tmpDir, 'script.sh'), '#!/bin/bash\necho "Hello from Bash"\necho "Test passed"', 'utf8');
     await fs.chmod(join(tmpDir, 'script.sh'), 0o755);
 
