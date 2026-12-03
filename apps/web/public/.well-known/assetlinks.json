@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.agentmesh.admin",
+      "sha256_cert_fingerprints": [
+        "AA:DD:CC:B0:BC:E3:F4:95:70:62:E7:FD:22:01:64:6E:4A:05:F7:C0:0F:E5:CB:64:CB:92:06:AC:E6:11:90:EA"
+      ]
+    }
+  }
+]

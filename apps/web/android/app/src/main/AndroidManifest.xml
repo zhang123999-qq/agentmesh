@@ -23,6 +23,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Android App Links: https://<domain>/join?code=... opens the app
+                 instead of the browser. Verification relies on
+                 https://<domain>/.well-known/assetlinks.json matching this
+                 package name and the release signing certificate. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="https"
+                    android:host="agentmesh.hujlekjdsa.eu.org"
+                    android:pathPrefix="/join" />
+            </intent-filter>
+
         </activity>
 
         <provider
