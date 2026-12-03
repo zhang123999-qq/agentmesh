@@ -7,16 +7,28 @@ import { saveSession } from '@/lib/session';
 import { useToast } from '@/lib/toast';
 import { mapLoginError } from '@/lib/admin-errors';
 import { resolveWsUrl } from '@/lib/ws-url';
+import { isNativeShell } from '@/lib/native';
+import { BAKED_AGENT_ID, BAKED_SECRET, hasBakedLogin } from '@/lib/baked-login';
 
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { client, connect, markAuthenticated, serverUrl, setServerUrl } = useSdk();
   const { showToast } = useToast();
-  const redirectTo = searchParams.get('redirect') || '/dashboard';
+  // The APK only ships chat; the console's dashboard landing stays in browsers.
+  // Read the platform inside an effect: during prerender `window` is absent, so
+  // resolving it in render would desync server and client markup.
+  const [native, setNative] = useState(false);
+  useEffect(() => {
+    setNative(isNativeShell());
+  }, []);
+  const redirectTo = searchParams.get('redirect') || (native ? '/chat' : '/dashboard');
 
-  const [agentId, setAgentId] = useState('');
-  const [secret, setSecret] = useState('');
+  // A test build can carry its account, so the form arrives already filled and
+  // the only thing left to do is tap 登录 (the chat page normally logs in by
+  // itself before this screen is ever reached).
+  const [agentId, setAgentId] = useState(BAKED_AGENT_ID);
+  const [secret, setSecret] = useState(BAKED_SECRET);
   const [wsUrl, setWsUrl] = useState(serverUrl);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -55,7 +67,9 @@ export default function LoginPage() {
         secret: secret.trim(),
       });
 
-      if (result.role !== 'admin') {
+      // The browser console is admin-only. Inside the APK any authenticated
+      // account may chat, so agents can use the app too.
+      if (!native && result.role !== 'admin') {
         showToast('需要 admin 角色才能进入管理后台', 'error');
         active.close();
         return;
@@ -90,10 +104,18 @@ export default function LoginPage() {
       }}
     >
       <div className="card" style={{ width: '100%', maxWidth: 400 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 8 }}>AgentMesh Admin</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 600, marginBottom: 8 }}>
+          {native ? 'AgentMesh' : 'AgentMesh Admin'}
+        </h1>
         <p style={{ color: 'var(--fg-muted)', marginBottom: 24 }}>
-          使用 admin 账号登录管理后台
+          {native ? '登录后直接进入对话' : '使用 admin 账号登录管理后台'}
         </p>
+
+        {native && hasBakedLogin() && (
+          <p style={{ marginBottom: 16, fontSize: 12, color: 'var(--fg-muted)' }}>
+            本安装包已内置测试账号，直接点「登录」即可。
+          </p>
+        )}
 
         {error && (
           <div
@@ -177,7 +199,9 @@ export default function LoginPage() {
         </details>
 
         <p style={{ marginTop: 16, fontSize: 12, color: 'var(--fg-muted)' }}>
-          只有 admin 角色可登录管理后台。Agent 请使用 CLI 或 SDK。
+          {native
+            ? '应用内只保留对话与 @智能体；频道、成员和配置请在浏览器后台管理。'
+            : '只有 admin 角色可登录管理后台。Agent 请使用 CLI 或 SDK。'}
         </p>
       </div>
     </div>

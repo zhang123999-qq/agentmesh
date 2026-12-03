@@ -7,14 +7,39 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Release signing material never lives in git: it is read from the gitignored
+// android/keystore.properties, or from the environment when that file is absent
+// (CI). Both are missing -> release builds stay unsigned instead of silently
+// reusing the debug key, which Play would reject and users could not upgrade
+// from.
+def releaseSigning = null
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    def props = new Properties()
+    keystorePropsFile.withInputStream { props.load(it) }
+    releaseSigning = [
+        storeFile: props.getProperty('storeFile'),
+        storePassword: props.getProperty('storePassword'),
+        keyAlias: props.getProperty('keyAlias'),
+        keyPassword: props.getProperty('keyPassword'),
+    ]
+} else if (System.getenv('AGENTMESH_KEYSTORE_FILE')) {
+    releaseSigning = [
+        storeFile: System.getenv('AGENTMESH_KEYSTORE_FILE'),
+        storePassword: System.getenv('AGENTMESH_KEYSTORE_PASSWORD'),
+        keyAlias: System.getenv('AGENTMESH_KEY_ALIAS') ?: 'agentmesh',
+        keyPassword: System.getenv('AGENTMESH_KEY_PASSWORD') ?: System.getenv('AGENTMESH_KEYSTORE_PASSWORD'),
+    ]
+}
+
 android {
     namespace = "com.agentmesh.admin"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.agentmesh.admin"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +47,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigning != null) {
+            release {
+                storeFile rootProject.file(releaseSigning.storeFile)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseSigning != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

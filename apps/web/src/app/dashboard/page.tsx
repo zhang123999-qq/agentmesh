@@ -74,7 +74,7 @@ export default function DashboardPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
           gap: 16,
           marginBottom: 32,
         }}
@@ -96,7 +96,7 @@ export default function DashboardPage() {
 
         <Link href="/dashboard/events" className="card" style={{ textDecoration: 'none', transition: 'transform var(--transition), box-shadow var(--transition)' }}>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>事件流</div>
-          <div style={{ fontSize: 36, fontWeight: 700, color: 'var(--warning)' }}>实时监控</div>
+          <div style={{ fontSize: 'clamp(22px, 7vw, 36px)', fontWeight: 700, color: 'var(--warning)' }}>实时监控</div>
         </Link>
       </div>
 

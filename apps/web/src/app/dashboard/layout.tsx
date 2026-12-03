@@ -2,9 +2,10 @@
 
 import { useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
+import { isNativeShell } from '@/lib/native';
 
 const navigation = [
   { href: '/dashboard', label: '概览', icon: '📊' },
@@ -20,8 +21,15 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { status, client, isAdmin, disconnect, authRestoring } = useSdk();
   const { showToast } = useToast();
+
+  // The APK ships chat only; the console lives in the browser. Keep a typed or
+  // restored /dashboard URL from dumping a phone user into a desktop console.
+  useEffect(() => {
+    if (isNativeShell()) router.replace('/chat');
+  }, [router]);
 
   useEffect(() => {
     // Only reconnect while the user is still authenticated: after a logout
@@ -59,27 +67,16 @@ export default function DashboardLayout({
   }
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh' }}>
-      <aside
-        style={{
-          width: 'var(--sidebar-w)',
-          background: 'var(--bg-elevated)',
-          borderRight: '1px solid var(--border)',
-          display: 'flex',
-          flexDirection: 'column',
-          position: 'sticky',
-          top: 0,
-          height: '100vh',
-        }}
-      >
-        <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
+    <div className="app-shell">
+      <aside className="app-sidebar">
+        <div className="app-brand">
           <h1 style={{ fontSize: 16, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span>🕸️</span> AgentMesh
           </h1>
         </div>
 
-        <nav style={{ flex: 1, padding: 12, overflow: 'auto' }}>
-          <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <nav className="app-nav">
+          <ul className="app-nav-list">
             {navigation.map((item) => (
               <li key={item.href}>
                 <Link
@@ -105,7 +102,7 @@ export default function DashboardLayout({
           </ul>
         </nav>
 
-        <div style={{ padding: 16, borderTop: '1px solid var(--border)' }}>
+        <div className="app-footer">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
             <span
               className={`badge ${status === 'connected' ? 'badge-done' : 'badge-failed'}`}
@@ -116,15 +113,14 @@ export default function DashboardLayout({
           </div>
           <button
             onClick={handleLogout}
-            className="btn btn-ghost"
-            style={{ width: '100%', justifyContent: 'center' }}
+            className="btn btn-ghost app-logout"
           >
             登出
           </button>
         </div>
       </aside>
 
-      <main style={{ flex: 1, padding: 24, overflow: 'auto' }}>
+      <main className="app-main">
         {children}
       </main>
     </div>

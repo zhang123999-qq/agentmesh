@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
-    "android:sync": "npm run build && npx --yes @capacitor/cli@9.0.0 sync android",
+    "build:android": "node ../../scripts/build-android.mjs",
+    "android:sync": "npm run build:android && npx --yes @capacitor/cli@9.0.0 sync android",
     "android:open": "npx --yes @capacitor/cli@9.0.0 open android",
     "audit": "npm audit --omit=dev --audit-level=high",
     "clean": "rm -rf .next out dist"

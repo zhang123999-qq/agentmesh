@@ -4,12 +4,18 @@ import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { SdkProvider } from '@/lib/sdk-provider';
 import { ToastProvider } from '@/lib/toast';
+import { isNativeShell } from '@/lib/native';
 
 export default function HomePage() {
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
+    // The APK is chat-only: land straight on the chat surface.
+    if (isNativeShell()) {
+      router.replace('/chat');
+      return;
+    }
     // Redirect to login if not on login page and not on dashboard (which handles auth)
     if (pathname !== '/login' && !pathname.startsWith('/dashboard')) {
       router.push('/login');

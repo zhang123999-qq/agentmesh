@@ -18,6 +18,19 @@
 | `android/` | Capacitor 9 生成的原生工程（AGP 9.4.1 / Gradle 9.8.2 / compileSdk 37 / minSdk 26） |
 | `android/app/src/main/res/xml/network_security_config.xml` | 全局禁明文，仅放行 `localhost` / `127.0.0.1` / `10.0.2.2` |
 
+## 阶段一（续）：APK 只保留「对话 + @智能体」
+
+手机端不做后台管理，进 APK 就是聊天界面：
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/lib/native.ts` | `isNativeShell()`：读 `window.Capacitor.isNativePlatform()`，只在 effect/handler 里调用，避免预渲染水合不一致 |
+| `src/app/chat/page.tsx` | 整屏聊天：频道 chips、历史 + 实时消息、`@` 选智能体、底部输入框；频道选择存 `localStorage`（`agentmesh.chatChannel.v1`） |
+| `src/app/page.tsx` / `dashboard/layout.tsx` | 原生壳内一律 `router.replace('/chat')`，后台页面在 APK 里不可达 |
+| `src/app/login/page.tsx` | 落点按平台区分（APK → `/chat`）；APK 内任何已认证账号都能登录聊天，浏览器后台仍限 `admin` |
+
+> `@` 是文本约定：协议里没有 mention 字段，点选智能体只是把 `@名字 ` 插到输入框，服务端按普通消息处理。
+
 ## 阶段二：本机构建环境
 
 本机当前只有 JDK 25，没有 Android SDK。**注意工具链版本**：Capacitor 9 生成的是 AGP 9.4.1 + compileSdk **37**，不是 35——装错平台版本 Gradle 会直接报 `failed to find target with hash string 'android-37'`。
@@ -40,18 +53,63 @@ $env:ANDROID_HOME = "C:\Android"
 $env:Path = "$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 
 sdkmanager --licenses
-sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
 ```
+
+> **SDK 37 在 2026 年拆成了小版本**：稳定通道里只有 `platforms;android-37.0` / `37.1` / `37.2`，
+> **不存在 `platforms;android-37`**，装它会报 `Failed to find package`。工程里 `compileSdkVersion=37`，
+> 装 `37.0` 就能被 AGP 认到。
+
+> **Windows 中文路径**：工程在 `F:\代码\agentmesh`，AGP 会直接拒绝
+> （`Your project path contains non-ASCII characters`）。不要改仓库里的 `gradle.properties`，
+> 在 `%GRADLE_USER_HOME%\gradle.properties`（本项目是 `F:\Android\gradle-home\gradle.properties`）
+> 里加一行 `android.overridePathCheck=true` 即可，对本机所有工程生效。CI 或换机器构建时同样要加。
 
 ### 3. 出包
 
 ```powershell
 cd F:\代码\agentmesh\apps\web
-npm run android:sync                 # next build → out/ → cap sync android
+npm run android:sync                 # build:android（内置生产地址）→ out/ → cap sync android
 cd android
 .\gradlew.bat assembleDebug          # 产物: app\build\outputs\apk\debug\app-debug.apk
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
+
+### 3.1 内置服务端地址（默认就能连上）
+
+APK 里的 `window.location` 是 `https://localhost`，所以浏览器默认的 `ws://localhost:8787/ws`
+在手机上指向手机自己，永远连不上。`android:sync` 现在走 `scripts/build-android.mjs`，
+把 `NEXT_PUBLIC_WS_URL` **编进 bundle**：
+
+```
+wss://agentmesh.hujlekjdsa.eu.org/ws
+```
+
+换环境时不用改代码：
+
+```powershell
+$env:AGENTMESH_ANDROID_WS_URL = "wss://staging.example.com/ws"
+npm run android:sync
+```
+
+运行时仍可在登录页「服务器地址」里覆盖（存 `localStorage` 的 `agentmesh.wsUrl.v1`），清空该输入即回到内置地址。
+
+### 3.2 内置登录（仅测试包）
+
+某些测试包希望打开就直接进对话，不做登录动作：
+
+```powershell
+$env:AGENTMESH_ANDROID_AGENT_ID = "agt_xxx"
+$env:AGENTMESH_ANDROID_SECRET  = "***"     # 只走环境变量，不要写进任何文件
+npm run android:sync
+```
+
+两者都给才会启用（只给一半只在日志里告警）。启用后 `NEXT_PUBLIC_LOGIN_AGENT_ID` / `NEXT_PUBLIC_LOGIN_SECRET` 被内联进包，`baked-login.ts` 读出，聊天页在原生壳内自动 `authenticate` 并落 `localStorage` 会话；浏览器构建即使带了这两个变量也不会自动登录（`isNativeShell()` 兜底）。
+
+**这是明文的**：APK 里的字符串谁拿到包都能反编译出来。只用于自用的测试环境，对外发布前必须换账号或改用"登录后由服务端下发短期 token"的方案，并把旧 secret 轮换掉。凭据进程通过环境变量传递、构建产物 `out/` 与 `android/.../assets/public` 都在 `.gitignore` 里，所以不会进仓库。
+
+> **服务端必须放行 WebView 的 origin**：Capacitor 的 WebView origin 是 `https://localhost`，
+> 生产环境的 `ALLOWED_ORIGINS` 里必须带 `https://localhost`，否则握手被拒、客户端只看到 `1006`。
 
 `local.properties`（`sdk.dir=C:\\Android`）可写可不写——设了 `ANDROID_HOME` 就够了，且该文件已被忽略。
 
@@ -77,22 +135,32 @@ adb reverse tcp:8787 tcp:8787
 
 ### 5. 正式签名
 
+签名材料**不放进仓库**：keystore 放仓库外（本机为 `F:\Android\keys\agentmesh-release.jks`），`android/keystore.properties` 只存路径和口令（该文件与 `*.jks` 都已在 `.gitignore` 里）。
+
 ```powershell
-cd F:\代码\agentmesh\apps\web\android
-keytool -genkeypair -v -keystore agentmesh-release.keystore -alias agentmesh `
-        -keyalg RSA -keysize 2048 -validity 10000
+# 一次性生成（RSA 4096，有效期 30 年）
+keytool -genkeypair -v -keystore F:\Android\keys\agentmesh-release.jks -alias agentmesh `
+        -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=AgentMesh, OU=Mobile, O=AgentMesh, L=Shangqiu, ST=Henan, C=CN"
 ```
 
-在 `android/keystore.properties`（已加入 `.gitignore`）写：
+`apps/web/android/keystore.properties`：
 
 ```properties
-storeFile=../agentmesh-release.keystore
+storeFile=F:/Android/keys/agentmesh-release.jks
 storePassword=***
 keyAlias=agentmesh
 keyPassword=***
 ```
 
-`app/build.gradle` 里读取该文件配置 `signingConfigs.release`，然后 `.\gradlew.bat assembleRelease`。**keystore 丢失 = 无法再更新已上架的应用**，请离线备份两份。
+`app/build.gradle` 的解析顺序是 `keystore.properties` > 环境变量（`AGENTMESH_KEYSTORE_FILE` / `AGENTMESH_KEYSTORE_PASSWORD` / `AGENTMESH_KEY_ALIAS` / `AGENTMESH_KEY_PASSWORD`）；两者都没有时 release 包保持未签名，**不会偷偷退回 debug 签名**（Play 会拒、用户也升不了级）。
+
+```powershell
+cd F:\代码\agentmesh\apps\web\android
+.\gradlew.bat assembleRelease          # 产物 app\build\outputs\apk\release\app-release.apk
+& "$env:ANDROID_HOME\build-tools\37.0.0\apksigner.bat" verify --print-certs app\build\outputs\apk\release\app-release.apk
+```
+
+**keystore 丢失 = 无法再更新已发布的应用**，请离线备份两份（含口令）。已发布包换签名只能让用户卸载重装。
 
 ## 已知边界
 
