@@ -38,6 +38,9 @@ export function topologicalSort(subtasks: SubtaskPlan[]): SubtaskPlan[] {
 
   for (const task of subtasks) {
     for (const dep of task.dependsOn) {
+      // A dependency on an unknown title is a plan error, not a cycle: ignore
+      // it instead of leaving an in-degree that can never reach zero.
+      if (!graph.has(dep)) continue;
       adjList.get(dep)?.push(task.title);
       inDegree.set(task.title, (inDegree.get(task.title) || 0) + 1);
     }
@@ -66,6 +69,17 @@ export function topologicalSort(subtasks: SubtaskPlan[]): SubtaskPlan[] {
   }
 
   return result;
+}
+
+/**
+ * Reverse lookup in the `title -> taskId` map. Returns undefined when the
+ * taskId does not belong to this epic.
+ */
+function findSubtaskTitle(publishedTaskIds: Map<string, string>, taskId: string): string | undefined {
+  for (const [title, id] of publishedTaskIds) {
+    if (id === taskId) return title;
+  }
+  return undefined;
 }
 
 /**
@@ -150,6 +164,9 @@ export class OrchestratorAgent extends BaseAgentAdapter {
         biddingDeadline: Date.now() + 24 * 60 * 60 * 1000, // 24 hours
         budget: subtask.budget,
         parentId: epicTaskId,
+        // Without this the DAG only exists in the local map and the server has
+        // no idea these subtasks must wait for each other.
+        ...(dependsOnTaskIds.length === 0 ? {} : { blockedBy: dependsOnTaskIds }),
       });
       
       publishedTaskIds.set(subtask.title, published.task.id);
@@ -230,34 +247,37 @@ export class OrchestratorAgent extends BaseAgentAdapter {
    */
   async #handleSubtaskCompletion(payload: { taskId: string; artifacts?: string[]; [key: string]: unknown }): Promise<void> {
     const subtaskId = payload.taskId;
-    
-    // Find which epic this subtask belongs to
+
+    // Find which epic this subtask belongs to (the map is title -> taskId).
     for (const [epicId, tracking] of this.#pendingEpics) {
-      if (tracking.publishedTaskIds.has(subtaskId)) {
-        const subtaskTitle = Array.from(tracking.publishedTaskIds.entries())
-          .find(([, id]) => id === subtaskId)?.[0];
-        
-        if (subtaskTitle) {
-          tracking.completedSubtasks.add(subtaskTitle);
-          console.log(`[Orchestrator] Subtask completed: ${subtaskTitle} (${subtaskId})`);
-          
-          // Collect artifacts from the completed subtask
-          if (payload.artifacts && payload.artifacts.length > 0) {
-            tracking.collectedArtifacts.push(...payload.artifacts);
-            console.log(`[Orchestrator] Collected ${payload.artifacts.length} artifacts from ${subtaskTitle}`);
-          }
-          
-          // Check if any dependent subtasks are now unblocked
-          await this.#checkAndUnblockDependents(epicId, subtaskTitle);
-          
-          // Check if all subtasks are complete
-          if (tracking.completedSubtasks.size === tracking.plan.subtasks.length) {
-            console.log(`[Orchestrator] All subtasks complete for epic ${epicId}`);
-            await this.#completeEpic(epicId);
-          }
-        }
-        break;
+      const subtaskTitle = findSubtaskTitle(tracking.publishedTaskIds, subtaskId);
+      if (subtaskTitle === undefined) continue;
+
+      tracking.completedSubtasks.add(subtaskTitle);
+      console.log(`[Orchestrator] Subtask completed: ${subtaskTitle} (${subtaskId})`);
+
+      // Collect artifacts from the completed subtask
+      if (payload.artifacts && payload.artifacts.length > 0) {
+        tracking.collectedArtifacts.push(...payload.artifacts);
+        console.log(`[Orchestrator] Collected ${payload.artifacts.length} artifacts from ${subtaskTitle}`);
       }
+
+      // Check if any dependent subtasks are now unblocked
+      await this.#checkAndUnblockDependents(epicId, subtaskTitle);
+
+      // Check if all subtasks are complete
+      if (tracking.completedSubtasks.size === tracking.plan.subtasks.length) {
+        // Re-check *after* the await: a burst of completion events runs several
+        // handlers concurrently, and each captured the same `tracking` before
+        // suspending. Only the handler that still owns the epic may finish it.
+        if (this.#pendingEpics.get(epicId) !== tracking) break;
+        // Delete first: a duplicate event (reconnect replay, double handler)
+        // must not fire task.complete twice and lose the version CAS.
+        this.#pendingEpics.delete(epicId);
+        console.log(`[Orchestrator] All subtasks complete for epic ${epicId}`);
+        await this.#completeEpic(epicId, tracking);
+      }
+      break;
     }
   }
 
@@ -266,20 +286,18 @@ export class OrchestratorAgent extends BaseAgentAdapter {
    */
   async #handleSubtaskFailure(payload: { taskId: string; [key: string]: unknown }): Promise<void> {
     const subtaskId = payload.taskId;
-    
+
     for (const [epicId, tracking] of this.#pendingEpics) {
-      if (tracking.publishedTaskIds.has(subtaskId)) {
-        const subtaskTitle = Array.from(tracking.publishedTaskIds.entries())
-          .find(([, id]) => id === subtaskId)?.[0];
-        
-        console.log(`[Orchestrator] Subtask failed: ${subtaskTitle} (${subtaskId}), failing epic`);
-        
-        const epicTask = await this.#client.getTask({ taskId: epicId });
-        await this.fail(epicId, epicTask.version, `Subtask ${subtaskTitle} failed`);
-        
-        this.#pendingEpics.delete(epicId);
-        break;
-      }
+      const subtaskTitle = findSubtaskTitle(tracking.publishedTaskIds, subtaskId);
+      if (subtaskTitle === undefined) continue;
+
+      // Delete first so a duplicate failure event cannot fail the epic twice.
+      this.#pendingEpics.delete(epicId);
+      console.log(`[Orchestrator] Subtask failed: ${subtaskTitle} (${subtaskId}), failing epic`);
+
+      const epicTask = await this.#client.getTask({ taskId: epicId });
+      await this.fail(epicId, epicTask.version, `Subtask ${subtaskTitle} failed`);
+      break;
     }
   }
 
@@ -311,19 +329,20 @@ export class OrchestratorAgent extends BaseAgentAdapter {
   /**
    * Complete the epic task
    */
-  async #completeEpic(epicId: string): Promise<void> {
+  async #completeEpic(
+    epicId: string,
+    tracking: { collectedArtifacts: string[] } | undefined,
+  ): Promise<void> {
     const epicTask = await this.#client.getTask({ taskId: epicId });
-    
+
     // Use artifacts collected from completion events
-    const tracking = this.#pendingEpics.get(epicId);
-    const allArtifacts = tracking?.collectedArtifacts || [];
-    
+    const allArtifacts = tracking?.collectedArtifacts ?? [];
+
     await this.complete(epicId, epicTask.version, {
       note: 'All subtasks completed successfully',
       artifacts: allArtifacts,
     });
 
-    this.#pendingEpics.delete(epicId);
     console.log(`[Orchestrator] Epic ${epicId} completed with ${allArtifacts.length} artifacts`);
   }
 

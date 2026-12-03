@@ -64,6 +64,7 @@ export class LocalExecutor {
     timeoutMs: number;
     maxOutputBytes: number;
     allowedCommands: readonly string[];
+    onLogLine?: (line: string) => void;
   }>;
   readonly #tmpDir: string;
   readonly #defaultStrategy: ExecutionStrategy;
@@ -74,6 +75,7 @@ export class LocalExecutor {
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxOutputBytes: opts.maxOutputBytes ?? 1024 * 1024,
       allowedCommands: opts.allowedCommands ?? ['npm'],
+      ...(opts.onLogLine === undefined ? {} : { onLogLine: opts.onLogLine }),
     };
     this.#tmpDir = opts.tmpDir ?? tmpdir();
     this.#defaultStrategy = opts.strategy ?? new NodeExecutionStrategy();
@@ -134,6 +136,9 @@ export class LocalExecutor {
 
     const maxOutputBytes = options.maxOutputBytes ?? this.#options.maxOutputBytes;
     const timeoutMs = options.timeoutMs ?? this.#options.timeoutMs;
+    // Constructor-level callback must keep working: call sites that pass only
+    // { timeoutMs } would otherwise silently lose log streaming.
+    const onLogLine = options.onLogLine ?? this.#options.onLogLine;
 
     return new Promise((resolve) => {
       let stdout = '';
@@ -150,9 +155,9 @@ export class LocalExecutor {
       let logLineBuffer: string[] = [];
       let logLineTimer: ReturnType<typeof setTimeout> | null = null;
       const flushLogBuffer = () => {
-        if (logLineBuffer.length > 0 && options.onLogLine) {
+        if (logLineBuffer.length > 0 && onLogLine) {
           for (const line of logLineBuffer) {
-            options.onLogLine?.(line);
+            onLogLine(line);
           }
           logLineBuffer = [];
         }

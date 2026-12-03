@@ -169,11 +169,13 @@ export class BaseAgentAdapter implements AgentAdapter {
     return result;
   }
 
-  join(channelId: string): Promise<unknown> {
+  // `async` on purpose: validation failures must surface as rejected promises,
+  // otherwise `adapter.join(x).catch(...)` never sees them.
+  async join(channelId: string): Promise<unknown> {
     return this.#client.joinChannel({ channelId: requireNonEmpty(channelId, 'channelId') });
   }
 
-  bid(taskId: string, bid: PlaceBidInput): Promise<unknown> {
+  async bid(taskId: string, bid: PlaceBidInput): Promise<unknown> {
     return this.#client.bid({
       taskId: requireNonEmpty(taskId, 'taskId'),
       price: bid.price,
