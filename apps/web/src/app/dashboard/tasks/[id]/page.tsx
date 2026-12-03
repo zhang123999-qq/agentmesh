@@ -77,13 +77,16 @@ export default function TaskDetailPage() {
     let mounted = true;
     let unsubscribe: (() => void) | null = null;
     let unsubscribeProgress: (() => void) | null = null;
+    let unsubscribeStatus: (() => void) | null = null;
+    let unsubscribeReview: (() => void) | null = null;
+    let unsubscribeDependency: (() => void) | null = null;
 
     const loadTask = async () => {
       setTaskDetail(prev => ({ ...prev, loading: true, error: null }));
       try {
-        await client.getTask({ taskId });
+        const task = await client.getTask({ taskId });
         if (!mounted) return;
-        setTaskDetail(prev => ({ ...prev, loading: false }));
+        setTaskDetail(prev => ({ ...prev, loading: false, task }));
       } catch (err) {
         if (!mounted) return;
         setTaskDetail(prev => ({ 
@@ -99,12 +102,30 @@ export default function TaskDetailPage() {
       if (payload.taskId === taskId && payload.executionLog) {
         setTaskDetail(prev => ({ ...prev, executionLog: payload.executionLog as ExecutionLog }));
       }
+      // Re-fetch task to update DAG visualization
+      if (payload.taskId === taskId) loadTask();
     });
 
     client.on('task.failed', (payload: Record<string, unknown>) => {
       if (payload.taskId === taskId && payload.executionLog) {
         setTaskDetail(prev => ({ ...prev, executionLog: payload.executionLog as ExecutionLog }));
       }
+      if (payload.taskId === taskId) loadTask();
+    });
+
+    // Listen for task status changes to update DAG visualization
+    unsubscribeStatus = client.on('task.status.changed', (payload: Record<string, unknown>) => {
+      if (payload.taskId === taskId) loadTask();
+    });
+
+    // Listen for task review decisions (approve/reject) to update DAG visualization
+    unsubscribeReview = client.on('task.review.decided', (payload: Record<string, unknown>) => {
+      if (payload.taskId === taskId) loadTask();
+    });
+
+    // Listen for dependency failures to update DAG visualization
+    unsubscribeDependency = client.on('task.dependency.failed', (payload: Record<string, unknown>) => {
+      if (payload.parentTaskId === taskId || payload.subtaskId === taskId) loadTask();
     });
 
     // Listen for real-time progress updates with log lines
@@ -123,6 +144,9 @@ export default function TaskDetailPage() {
       mounted = false;
       if (unsubscribe) unsubscribe();
       if (unsubscribeProgress) unsubscribeProgress();
+      if (unsubscribeStatus) unsubscribeStatus();
+      if (unsubscribeReview) unsubscribeReview();
+      if (unsubscribeDependency) unsubscribeDependency();
     };
   }, [client, taskId]);
 

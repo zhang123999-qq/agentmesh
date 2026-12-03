@@ -383,6 +383,7 @@ export const taskPublishedPayloadSchema = z.object({
   deadline: z.number().int().nonnegative().optional(),
   biddingDeadline: z.number().int().nonnegative().optional(),
   parentId: z.string().min(1).optional(),
+  blockedBy: z.array(z.string().min(1)).optional(),
   createdAt: z.number().int().nonnegative(),
 });
 export type TaskPublishedPayload = z.infer<typeof taskPublishedPayloadSchema>;

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback, useState, useEffect } from 'react';
 import {
   ReactFlow,
   type Node,
@@ -19,6 +19,23 @@ import type { MarkerType } from 'reactflow';
 import 'reactflow/dist/style.css';
 
 import type { TaskView, TaskStatus } from '@agentmesh/sdk';
+
+// Inject keyframes animation for unblock pulse
+if (typeof window !== 'undefined') {
+  const styleId = 'dag-unblock-animation';
+  if (!document.getElementById(styleId)) {
+    const style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = `
+      @keyframes unblockPulse {
+        0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); border-color: #22c55e; }
+        50% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); border-color: #22c55e; }
+        100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+}
 
 interface TaskDagGraphProps {
   tasks: TaskView[];
@@ -60,6 +77,21 @@ const TaskNode = ({ data }: { data: CustomNodeData }) => {
   const colors = STATUS_COLORS[task.status];
   const isBlocked = task.blockedBy && task.blockedBy.length > 0;
   
+  // Track previous blocked state to detect unblock transition
+  const [wasBlocked, setWasBlocked] = useState(isBlocked);
+  
+  useEffect(() => {
+    if (wasBlocked && !isBlocked) {
+      // Node just became unblocked - trigger animation
+      setWasBlocked(false);
+    } else if (!wasBlocked && isBlocked) {
+      // Node became blocked
+      setWasBlocked(true);
+    }
+  }, [isBlocked, wasBlocked]);
+  
+  const justUnblocked = wasBlocked && !isBlocked;
+
   return (
     <div
       style={{
@@ -70,7 +102,8 @@ const TaskNode = ({ data }: { data: CustomNodeData }) => {
         minWidth: '200px',
         maxWidth: '240px',
         boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-        transition: 'transform 0.2s, box-shadow 0.2s',
+        transition: 'transform 0.2s, box-shadow 0.2s, border-color 0.5s, background 0.5s',
+        animation: justUnblocked ? 'unblockPulse 1.5s ease-out' : 'none',
       }}
       onMouseOver={(e) => {
         e.currentTarget.style.transform = 'translateY(-2px)';

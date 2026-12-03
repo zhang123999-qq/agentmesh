@@ -212,6 +212,7 @@ export interface PublishTaskParams {
   readonly deadline?: number;
   readonly biddingDeadline?: number;
   readonly parentId?: string;
+  readonly blockedBy?: string[];
 }
 
 export interface ListTasksParams {

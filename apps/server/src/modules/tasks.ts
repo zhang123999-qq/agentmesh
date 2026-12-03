@@ -242,6 +242,14 @@ function parentTaskNotFound(taskId: string): ProtocolError {
   );
 }
 
+function dependencyTaskNotFound(taskId: string): ProtocolError {
+  return new ProtocolError(
+    JsonRpcErrorCode.InvalidParams,
+    `Dependency task ${taskId} does not exist`,
+    { dependencyId: taskId, field: 'blockedBy' },
+  );
+}
+
 function parentCycle(taskId: string, chain: readonly string[]): ProtocolError {
   return new ProtocolError(
     JsonRpcErrorCode.InvalidState,
@@ -256,6 +264,17 @@ function targetAgentNotFound(agentId: string): ProtocolError {
     `Unknown target agent: ${agentId}`,
     { toAgentId: agentId, reason: 'target_not_found' },
   );
+}
+
+function taskHasUnmetDependencies(task: Task): ProtocolError | null {
+  if (task.blockedBy && task.blockedBy.length > 0) {
+    return new ProtocolError(
+      JsonRpcErrorCode.InvalidState,
+      `Task ${task.id} has unmet dependencies (blocked by: ${task.blockedBy.join(', ')})`,
+      { taskId: task.id, blockedBy: [...task.blockedBy], reason: 'dependencies_unmet' },
+    );
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +330,27 @@ function readOptionalString(
     throw invalidParams(`${field} must be at most ${maxLength} characters`, field);
   }
   return value;
+}
+
+function readOptionalStringArray(
+  input: Record<string, unknown>,
+  field: string,
+  maxLength: number,
+): string[] | undefined {
+  const raw = input[field];
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    throw invalidParams(`${field} must be an array of strings`, field);
+  }
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      throw invalidParams(`${field} must be an array of strings`, field);
+    }
+    if (item.length > maxLength) {
+      throw invalidParams(`${field} items must be at most ${maxLength} characters`, field);
+    }
+  }
+  return raw.map((item) => item.trim());
 }
 
 function readOptionalSkills(input: Record<string, unknown>): string[] | undefined {
@@ -568,6 +608,8 @@ export interface PublishTaskInput {
   readonly biddingDeadline?: number;
   /** Optional parent for a subtask DAG (MVP: single-parent DAG). */
   readonly parentId?: string;
+  /** Explicit dependency task IDs that must complete before this task can be bid/awarded/completed. */
+  readonly blockedBy?: readonly string[];
 }
 
 export interface ListTasksQuery {
@@ -896,6 +938,15 @@ export class TasksService {
       }
       this.assertParentChainAcyclic(parentId, workspaceId);
     }
+    const blockedBy = (input.blockedBy ?? []).map((id) => String(id));
+    if (blockedBy.length > 0) {
+      for (const depId of blockedBy) {
+        if (depId === taskId) throw parentCycle(taskId, [taskId]);
+        if (this.#tasks.get(depId, workspaceId) === undefined) {
+          throw dependencyTaskNotFound(depId);
+        }
+      }
+    }
     const biddingDeadline = input.biddingDeadline ?? null;
     if (deadline !== null && deadline <= createdAt) {
       // A task that is expired on arrival is immediately reclaimable but
@@ -907,6 +958,10 @@ export class TasksService {
     }
     const status: TaskStatus = biddingDeadline === null ? 'open' : 'bidding';
     const meta = biddingDeadline === null ? null : { biddingDeadline };
+    
+    // Note: We do NOT set blockedBy from parentId.
+    // Parent-child relationship: parent waits for children to complete (via assertSubtasksDone),
+    // but children do NOT wait for parent. Explicit dependencies (blockedBy) are separate.
 
     const { row, event } = withTransaction(this.#db, () => {
       const created = this.#tasks.create({
@@ -920,6 +975,7 @@ export class TasksService {
         progress: 0,
         deadline,
         parentId,
+        blockedBy,
         meta,
         createdAt,
         updatedAt: createdAt,
@@ -946,6 +1002,7 @@ export class TasksService {
           ...(deadline === null ? {} : { deadline }),
           ...(biddingDeadline === null ? {} : { biddingDeadline }),
           ...(parentId === null ? {} : { parentId }),
+          ...(blockedBy.length === 0 ? {} : { blockedBy }),
           createdAt,
         },
         ts: createdAt,
@@ -1008,6 +1065,10 @@ export class TasksService {
     const task = this.#tasks.get(input.taskId, workspaceId);
     if (task === undefined) throw notFoundTask(input.taskId);
     this.#assertBiddingOpen(task, this.#clock());
+
+    // Check for unmet dependencies (blockedBy)
+    const depError = taskHasUnmetDependencies(task);
+    if (depError) throw depError;
 
     const decision = this.#bidBuckets.get(actor.agentId).tryConsume();
     if (!decision.allowed) throw tooManyBids(decision.retryAfterMs);
@@ -1121,6 +1182,10 @@ export class TasksService {
     const task = this.#tasks.get(input.taskId, workspaceId);
     if (task === undefined) throw notFoundTask(input.taskId);
     this.#assertAwardable(task, input.expectedVersion);
+
+    // Check for unmet dependencies (blockedBy)
+    const depError = taskHasUnmetDependencies(task);
+    if (depError) throw depError;
 
     const at = this.#clock();
 
@@ -1323,6 +1388,10 @@ export class TasksService {
     }
     this.#assertSubtasksDone(task.id, workspaceId);
 
+    // Check for unmet dependencies (blockedBy)
+    const depError = taskHasUnmetDependencies(task);
+    if (depError) throw depError;
+
     const at = this.#clock();
     const persisted = withTransaction(this.#db, () => {
       const current = this.#tasks.get(input.taskId, workspaceId);
@@ -1507,6 +1576,21 @@ export class TasksService {
           current.status,
           target,
         );
+      }
+
+      // If the task is approved (done), unblock dependent tasks by removing this task from their blockedBy
+      if (target === 'done') {
+        const allTasks = this.#tasks.list({ workspaceId });
+        for (const task of allTasks) {
+          if (task.blockedBy.includes(current.id)) {
+            const updatedBlockedBy = task.blockedBy.filter((id) => id !== current.id);
+            this.#tasks.update(
+              task.id,
+              { blockedBy: updatedBlockedBy.length > 0 ? updatedBlockedBy : [] },
+              { workspaceId, updatedAt: at },
+            );
+          }
+        }
       }
 
       const version = input.expectedVersion + 1;
@@ -2134,6 +2218,7 @@ export function registerTasksModule(
       const deadline = readOptionalTimestamp(input, 'deadline');
       const biddingDeadline = readOptionalTimestamp(input, 'biddingDeadline');
       const parentId = readOptionalString(input, 'parentId', 128);
+      const blockedBy = readOptionalStringArray(input, 'blockedBy', 128);
       const result = service.publish(
         {
           title,
@@ -2143,6 +2228,7 @@ export function registerTasksModule(
           ...(deadline === undefined ? {} : { deadline }),
           ...(biddingDeadline === undefined ? {} : { biddingDeadline }),
           ...(parentId === undefined ? {} : { parentId }),
+          ...(blockedBy === undefined ? {} : { blockedBy }),
         },
         auth,
         ctx.workspaceId,
