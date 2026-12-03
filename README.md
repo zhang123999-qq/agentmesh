@@ -94,6 +94,38 @@ DB_PATH=data/agentmesh.db \
   注意本环境 `NODE_ENV=production` 会让 npm 跳过 devDependencies，安装开发依赖请加
   `--include=dev`。
 
+## 沙箱执行（Docker 隔离）
+
+`LocalExecutor` 直接在宿主机 `child_process` 里跑 AI 生成的代码，只适合演示。
+生产环境把执行器切到 Docker：代码在一次性容器里跑，跑完即销毁。
+
+```bash
+npm run sandbox:build      # 构建 agentmesh/sandbox:latest（node:22-alpine + python + bash）
+SANDBOX_MODE=docker npm run demo
+npm run verify:sandbox     # 对真实 Docker 引擎跑隔离证据（会打印 PASS/FAIL 表）
+```
+
+未设置 `SANDBOX_MODE` 时默认 `local`，行为与之前完全一致；写成其它值会直接启动失败，
+避免悄悄退化成无隔离执行。
+
+| 限制项 | 默认值 | 作用 |
+| --- | --- | --- |
+| 网络 | `none` | 容器内无法发起任何网络连接（含元数据服务 169.254.169.254） |
+| CPU | 0.5 核（`CpuQuota=50000`） | 死循环只能吃半个核 |
+| 内存 | 256 MiB，swap 关闭 | 爆内存被 OOM kill |
+| 进程数 | 64 | 防 fork 炸弹 |
+| 根文件系统 | 只读 | 只有 `/workspace`（任务临时目录）可写 |
+| 权限 | 非 root UID、`CapDrop=ALL`、`no-new-privileges`、非 privileged | 阻断提权 |
+| 超时 | 120s（可按调用覆盖） | 到点直接 kill 容器 |
+| 输出 | 1 MiB | 超出即 kill，防日志打爆内存 |
+
+只有任务临时目录会被 bind mount 进容器，并且挂载前会 `realpath` 校验它确实位于
+`tmpDir` 之下（软链接逃逸会被拒绝）。Docker 不可用时 `execute()` 返回
+`exitCode: null` 并把原因写进 stderr，任务按失败处理，不会回退到宿主机执行。
+
+真实容器的集成测试用 `docker image inspect` 做前置探测，没有 Docker 或没构建镜像时
+自动 skip，所以 `npm test` 在无 Docker 的机器/CI 上依然是绿的。
+
 ## 协议要点（`@agentmesh/protocol`）
 
 单一类型来源：服务端、SDK、Web 全部用同一份 zod schema 解析，避免各处手写类型漂移。

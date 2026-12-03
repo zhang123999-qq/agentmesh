@@ -17,7 +17,8 @@ import type { AgentMeshClient, TaskView } from '@agentmesh/sdk';
 
 import type { AdapterDependencies } from './types.js';
 import { OpenAIAdapter, type OpenAIAdapterConfig } from './openai-adapter.js';
-import { LocalExecutor, createTempTaskDir, cleanupTempDir } from './executor.js';
+import { createTempTaskDir, cleanupTempDir, type Executor } from './executor.js';
+import { createExecutor, resolveSandboxMode, type SandboxMode } from './docker-executor.js';
 import { parseMarkdownCodeBlocks, writeFilesToDir } from './markdown-parser.js';
 
 declare const process: {
@@ -32,6 +33,11 @@ export interface SandboxedOpenAIAdapterConfig extends OpenAIAdapterConfig {
   };
   /** Prompt template for code generation tasks */
   readonly codeGenerationPrompt?: string;
+  /**
+   * Sandbox backend override. Defaults to `SANDBOX_MODE` (`local` when unset).
+   * `local` runs on the host (demo only); `docker` uses container isolation.
+   */
+  readonly sandboxMode?: SandboxMode;
 }
 
 function requireNonEmpty(value: unknown, field: string): string {
@@ -78,9 +84,10 @@ const DEFAULT_CODE_GEN_PROMPT =
   'Output your solution as markdown code blocks with file paths.';
 
 export class SandboxedOpenAIAdapter extends OpenAIAdapter {
-  #executor: LocalExecutor;
+  #executor: Executor;
   readonly #codeGenPrompt: string;
   readonly #executorOptions: { timeoutMs: number; maxOutputBytes: number };
+  readonly #sandboxMode: SandboxMode;
   readonly #client: AgentMeshClient;
 
   constructor(deps: AdapterDependencies, config: SandboxedOpenAIAdapterConfig) {
@@ -92,12 +99,21 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
       timeoutMs: config.executorOptions?.timeoutMs ?? 30_000,
       maxOutputBytes: config.executorOptions?.maxOutputBytes ?? 1024 * 1024, // 1 MB
     };
-    this.#executor = new LocalExecutor({
+    this.#sandboxMode = config.sandboxMode ?? resolveSandboxMode();
+    if (this.#sandboxMode !== 'local' && this.#sandboxMode !== 'docker') {
+      throw new TypeError(`sandboxMode must be 'local' or 'docker', received "${String(this.#sandboxMode)}"`);
+    }
+    this.#executor = this.#createSandboxExecutor();
+    this.#codeGenPrompt = config.codeGenerationPrompt ?? process.env.SANDBOX_CODE_GEN_PROMPT ?? DEFAULT_CODE_GEN_PROMPT;
+  }
+
+  #createSandboxExecutor(): Executor {
+    return createExecutor({
+      mode: this.#sandboxMode,
       timeoutMs: this.#executorOptions.timeoutMs,
       maxOutputBytes: this.#executorOptions.maxOutputBytes,
-      allowedCommands: ['npm'],
+      allowedCommands: ['npm', 'python', 'python3', 'bash'],
     });
-    this.#codeGenPrompt = config.codeGenerationPrompt ?? process.env.SANDBOX_CODE_GEN_PROMPT ?? DEFAULT_CODE_GEN_PROMPT;
   }
 
   /**
@@ -329,11 +345,7 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
 
   override close(): void {
     super.close();
-    this.#executor = new LocalExecutor({
-      timeoutMs: this.#executorOptions.timeoutMs,
-      maxOutputBytes: this.#executorOptions.maxOutputBytes,
-      allowedCommands: ['npm'],
-    });
+    this.#executor = this.#createSandboxExecutor();
   }
 }
 
