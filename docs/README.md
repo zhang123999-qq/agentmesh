@@ -8,6 +8,7 @@
 | [status.md](status.md) | 当前完成度、已实现 RPC、未闭环项与下一步 |
 | [security.md](security.md) | 安全模型、算法边界、已加固项与未来决策 |
 | [operations.md](operations.md) | 部署前检查、admin 引导、密钥轮换、备份与关闭 |
+| [mobile-android.md](mobile-android.md) | Android 壳：静态导出 + Capacitor、构建环境、签名与验收 |
 | [decisions.md](decisions.md) | 已锁死架构/安全决策与明确不做的范围 |
 | [changelog.md](changelog.md) | 审计与修复批次、测试基线变化 |
 | [us-008-notes.md](us-008-notes.md) | US-008 验证记录与可直接合并的 prd notes |

@@ -1699,3 +1699,38 @@ worker 侧的执行与 agent 的 WS 连接无关。唯一的例外是 **agent �
    与其写一个“看起来绿”的测试，不如在 CI 起真 Redis。这是对提示词的偏离。
 4. 队列不解决“任务结果谁负责写库”的问题：仍然是发起任务的那个 agent 进程在写
    `task.complete`。要彻底解耦，下一步得让 worker 直接持有 store 句柄并写事件表。
+
+## 管理后台改为静态导出（2026-12-03）
+
+**决策**：`apps/web` 的 `next build` 改为 `output: 'export'`（产物 `out/`），同时用于
+Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.unoptimized: true`。
+
+原因：Android 壳方案（路线 B）要求 web 产物不依赖 Node 运行时，且全部页面本来就是
+客户端组件，静态导出是零业务改动的路径。
+
+连带改动：
+
+1. **安全响应头下移到网关**。`headers()` 是服务端能力，静态导出无法下发，已移入
+   `docker/Caddyfile`（`nosniff` / `X-Frame-Options` / `Referrer-Policy` / 去 `Server`）。
+   不这么做等于静默丢掉三个安全头——这是本次改造唯一的真实回归风险点。
+2. **`next start` 失效**。静态导出不能被 `next start` 托管，新增零依赖
+   `scripts/serve-static.mjs`（目录 → `index.html`、404 回退、拒绝路径穿越），
+   CI e2e 与本地/M9 复现均改用它。
+3. **动态路由 `/dashboard/tasks/[id]` → `/dashboard/tasks/detail?id=`**。静态导出不能
+   预渲染未知动态段；`useSearchParams()` 需要显式 `<Suspense>` 边界。
+4. **WS 地址运行时可选**。`NEXT_PUBLIC_WS_URL` 仍是构建时默认值，但登录页新增
+   「服务器地址」（localStorage 覆盖，仅接受 `ws://`/`wss://`），否则一个 APK 只能连
+   打包时写死的那台服务器。
+5. **前台恢复立即重连**。Android 后台会挂起 WebSocket 且节流定时器，`SdkProvider` 在
+   `visibilitychange`/`online` 时对 `reconnecting`/`closed` 状态直接调 `connect()`，
+   靠 `lastSeenEpoch` 补发断线期间的事件。
+
+**诚实边界**：
+
+1. 本机无 Android SDK/JDK 21，**APK 未在本机构建过**；`cap add android` + `cap sync`
+   成功、工程可提交，`gradlew assembleDebug` 需要在装好 SDK 的机器上验证。
+   Capacitor 9 生成的是 AGP 9.4.1 / compileSdk **37**（不是 35），SDK 包名别装错。
+2. 静态导出后不存在服务端渲染，`/login` 的首屏 HTML 是构建期产物；`redirect` 查询参数
+   在客户端读取，行为不变但不再有 SSR 兜底。
+3. 断网只有壳层可打开，数据仍依赖 `wss://`；离线缓存（IndexedDB）未做。
+4. 没有推送通道：应用被系统挂起后收不到新任务，需要 FCM + 服务端推送另立故事。
