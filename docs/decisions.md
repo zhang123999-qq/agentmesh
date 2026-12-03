@@ -1643,3 +1643,59 @@ User=<host uid>:<host gid>（host 为 root 时强制 1000:1000）
 2. 代理本身是新增的单点：它挂掉时 `isAvailable()` 返回 false，任务按失败处理，不会退回宿主机执行。
 3. `attach`（容器日志流）走 `GET /containers/{id}/logs`，`CONTAINERS=1` 已允许；
    如果未来把代理收紧到只允许特定路径，需要重新验证这条流式调用。
+
+## 异步沙箱任务队列（BullMQ + Redis，2026-12-03）
+
+> **背景**：执行器同步跑在 agent 进程里，一次容器运行最长 5 分钟，期间该进程的
+> 事件循环虽然没被阻塞，但**任务生命周期绑在 agent 的存活上**：agent 重启、部署、
+> 网络抖动都可能让一个已经跑了一半的容器失去结果上报者。队列把“执行”从“谁发起的”
+> 里剥出来。
+
+### 决策
+
+| 决策 | 选择 | 理由 |
+| --- | --- | --- |
+| 队列实现 | BullMQ 5 + Redis 7 | 需要延迟/重试/并发/进度/去重四件套；BullMQ 用 Redis 原生结构，单机成本最低。被否决：进程内 `setImmediate`（重启即丢）、K8s Job（要有集群，MVP 阶段过重）、RabbitMQ（多一套运维） |
+| 拓扑 | 主服务/agent 入队，独立 `sandbox-worker.ts` 消费 | worker 只吃队列、不碰 SQLite、不接受 RPC，可单独扩缩容与重启 |
+| 交付物 | 文件 **内联**在 job payload，worker 自己落盘 | 跨机部署时 agent 的 `tmpDir` 在 worker 上不存在；内联后两边不需要共享文件系统。代价是 payload 大小，实际由 1MiB 产物上限兜住 |
+| 幂等 | `jobId = taskId` | 重投/重试不会给同一个任务起第二个容器；BullMQ 对已存在的 jobId 返回原 job |
+| 失败语义 | 领域失败（测试不过/超时）放 **返回值** `{ok:false}`；job 进 `failed` 只代表 worker 崩了 | 返回值能带上 stdout/stderr 交给 `task.fail`；`failed` 状态留给真正的基建故障，`attempts: 1` 不自动重试（重跑容器可能重复副作用） |
+
+### 实现形状
+
+- `packages/adapters/src/sandbox-queue.ts`：`SandboxJobRequest` / `SandboxJobResult` /
+  `SandboxJobQueue` 契约 + `runSandboxJob()`（本地与远端**同一份**执行逻辑）+
+  `InMemorySandboxQueue`（默认，进程内）。
+- `packages/adapters/src/sandboxed-openai-adapter.ts`：新增 `config.queue`。有队列就
+  `enqueue` 后 `await` 结果，没有就退回 `InMemorySandboxQueue`；两条路径共用
+  progress 50 → 100 与 `task.complete` / `task.fail` 逻辑。
+- `apps/server/src/sandbox-queue.ts`：`BullMqSandboxQueue`（生产者，`waitUntilFinished`
+  + `QueueEvents.progress` 转发日志）、`createSandboxWorker()`、`parseRedisConnection()`、
+  `sandboxJobOptions()`。
+- `apps/server/src/sandbox-worker.ts`：独立入口，环境变量 `REDIS_URL` /
+  `SANDBOX_CONCURRENCY`（1-32，默认 2）/ `SANDBOX_MODE` / `SANDBOX_TMP_DIR`。
+- `docker/compose.yaml`：`redis`（`--appendonly yes`，不发布端口）+ `sandbox-worker`
+  （同镜像不同入口，`read_only`，只通过 `socket-proxy` 访问 Docker）。
+- `scripts/verify-queue.mjs`（`npm run verify:queue`）：真 Redis + 真 BullMQ + 真执行器的
+  往返验证（成功、失败退出码、jobId 幂等）。
+
+### 前端关闭页面后任务是否继续
+
+继续。任务状态在服务端（事件表 + 任务记录），`resume` 会在重连后补齐缺失事件；
+worker 侧的执行与 agent 的 WS 连接无关。唯一的例外是 **agent 进程本身退出**：适配器
+在 `await` 队列结果，进程没了就没人调 `task.complete`/`task.fail`，任务会停在
+`in_progress` 直到 reclaim 定时器按租约回收。
+
+### 诚实边界
+
+1. **worker 与 Docker daemon 必须共享同一份宿主路径**。容器里的 worker 把任务目录
+   bind mount 给 daemon，daemon 解析的是宿主路径，所以 compose 里
+   `SANDBOX_TMP_DIR=/work` 并挂 `/var/lib/agentmesh/work:/work`。跨机部署时这条不成立，
+   需要共享存储（NFS/对象存储）或让 worker 与 daemon 同机。
+2. 本机没有 Redis 也没有 Docker，`verify:queue` 本地**跑不了**；单测用注入的
+   fake Queue/QueueEvents 覆盖了 jobId、进度过滤、失败映射，真往返只在 CI（redis service
+   + docker）里跑。
+3. 没有用 `ioredis-mock`：BullMQ 依赖 Lua 脚本与 `WAIT`/`XADD` 语义，mock 下行为不可信，
+   与其写一个“看起来绿”的测试，不如在 CI 起真 Redis。这是对提示词的偏离。
+4. 队列不解决“任务结果谁负责写库”的问题：仍然是发起任务的那个 agent 进程在写
+   `task.complete`。要彻底解耦，下一步得让 worker 直接持有 store 句柄并写事件表。

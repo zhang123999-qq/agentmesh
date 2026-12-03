@@ -43,6 +43,7 @@ export * from './modules/workspace.js';
 export * from './ws/framing.js';
 export * from './ws/session.js';
 export * from './ws/gateway.js';
+export * from './sandbox-queue.js';
 export * from './app.js';
 
 export interface StartServerOptions extends BuildServerOptions {

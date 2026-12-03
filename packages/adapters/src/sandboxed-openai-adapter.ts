@@ -6,20 +6,26 @@
  * 2. Fetch task details (build prompt from task description, skills, etc.)
  * 3. Call LLM with prompt requesting code in markdown format
  * 4. Parse markdown to extract files
- * 5. Write files to temporary sandbox directory
- * 6. Execute tests in sandbox (npm test)
- * 7. On success: write artifacts, report task.complete
- * 8. On failure/timeout: report task.fail with error details
- * 9. Cleanup temporary directory
+ * 5. Enqueue the files (in-process, or to a sandbox worker via BullMQ)
+ * 6. Worker writes them to a throwaway workspace and runs the detected tests
+ * 7. On success: turn produced files into artifacts, report task.complete
+ * 8. On failure/timeout: report task.fail with the executor's stdout/stderr
+ * 9. The worker always removes the temporary directory
  */
 
 import type { AgentMeshClient, TaskView } from '@agentmesh/sdk';
 
 import type { AdapterDependencies } from './types.js';
 import { OpenAIAdapter, type OpenAIAdapterConfig } from './openai-adapter.js';
-import { createTempTaskDir, cleanupTempDir, type Executor } from './executor.js';
+import { type Executor } from './executor.js';
 import { createExecutor, resolveSandboxMode, type SandboxMode } from './docker-executor.js';
-import { parseMarkdownCodeBlocks, writeFilesToDir } from './markdown-parser.js';
+import { parseMarkdownCodeBlocks } from './markdown-parser.js';
+import {
+  InMemorySandboxQueue,
+  SandboxJobError,
+  type SandboxJobQueue,
+  type SandboxJobResult,
+} from './sandbox-queue.js';
 
 declare const process: {
   env: Record<string, string | undefined>;
@@ -38,6 +44,13 @@ export interface SandboxedOpenAIAdapterConfig extends OpenAIAdapterConfig {
    * `local` runs on the host (demo only); `docker` uses container isolation.
    */
   readonly sandboxMode?: SandboxMode;
+  /**
+   * Remote execution queue. When set, the generated files are sent to a sandbox
+   * worker (BullMQ in production) instead of running in-process; the task is
+   * only completed after the worker reports a result. When omitted, execution
+   * stays in-process through an {@link InMemorySandboxQueue}.
+   */
+  readonly queue?: SandboxJobQueue;
 }
 
 function requireNonEmpty(value: unknown, field: string): string {
@@ -85,6 +98,9 @@ const DEFAULT_CODE_GEN_PROMPT =
 
 export class SandboxedOpenAIAdapter extends OpenAIAdapter {
   #executor: Executor;
+  #queue: SandboxJobQueue;
+  readonly #remoteQueue: SandboxJobQueue | undefined;
+  readonly #allowedCommands: readonly string[] = ['npm', 'python', 'python3', 'bash'];
   readonly #codeGenPrompt: string;
   readonly #executorOptions: { timeoutMs: number; maxOutputBytes: number };
   readonly #sandboxMode: SandboxMode;
@@ -104,6 +120,8 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
       throw new TypeError(`sandboxMode must be 'local' or 'docker', received "${String(this.#sandboxMode)}"`);
     }
     this.#executor = this.#createSandboxExecutor();
+    this.#remoteQueue = config.queue;
+    this.#queue = this.#remoteQueue ?? new InMemorySandboxQueue(this.#executor);
     this.#codeGenPrompt = config.codeGenerationPrompt ?? process.env.SANDBOX_CODE_GEN_PROMPT ?? DEFAULT_CODE_GEN_PROMPT;
   }
 
@@ -112,7 +130,7 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
       mode: this.#sandboxMode,
       timeoutMs: this.#executorOptions.timeoutMs,
       maxOutputBytes: this.#executorOptions.maxOutputBytes,
-      allowedCommands: ['npm', 'python', 'python3', 'bash'],
+      allowedCommands: this.#allowedCommands,
     });
   }
 
@@ -144,77 +162,67 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
         throw new Error('LLM returned no valid code blocks');
       }
 
-      // Create temporary directory for this task
-      const tmpDir = await createTempTaskDir(taskId);
-      
+      // Hand the files to the sandbox queue. Local runs execute immediately in
+      // this process; a BullMQ queue ships the same payload to a worker and
+      // resolves only after the container finishes.
+      await this.progress(taskId, 50, { note: 'Running tests in sandbox' });
+
+      let result: SandboxJobResult;
       try {
-        // Write files to sandbox directory
-        await writeFilesToDir(files, tmpDir);
-        
-        // Check if cancelled
-        if (this.isCancelled(taskId)) return;
-
-        await this.progress(taskId, 50, { note: 'Running tests in sandbox' });
-
-        // Execute tests in sandbox - auto-detect language from files
-        const result = await this.#executor.execute(tmpDir, '', [], {
-          timeoutMs: this.#executorOptions.timeoutMs,
-          maxOutputBytes: this.#executorOptions.maxOutputBytes,
-          allowedCommands: ['npm', 'python', 'bash'],
-          onLogLine: (line: string) => {
-            // Throttle progress updates to max 10 per second
-            this._throttledProgress(taskId, 50, { note: 'Running tests in sandbox', logLine: line });
+        result = await this.#queue.enqueue(
+          {
+            taskId,
+            files,
+            timeoutMs: this.#executorOptions.timeoutMs,
+            maxOutputBytes: this.#executorOptions.maxOutputBytes,
+            allowedCommands: [...this.#allowedCommands],
           },
-        });
-
-        // Check if cancelled during execution
-        if (this.isCancelled(taskId)) return;
-
-        if (result.timedOut) {
-          throw new Error(`Test execution timed out after ${this.#executorOptions.timeoutMs}ms`);
-        }
-        if (result.exitCode !== 0) {
-          throw Object.assign(
-            new Error(`Tests failed with exit code ${result.exitCode}: ${result.stderr || result.stdout}`),
-            { result }
-          );
-        }
-
-        // Progress: complete
-        await this.progress(taskId, 100, { note: 'Tests passed, completing task' });
-
-        // Get latest task version for complete
-        const latestTask = await this.#client.getTask({ taskId });
-
-        // Read generated files and create artifacts with content
-        const artifacts = await this.#collectArtifacts(tmpDir);
-
-        await this.complete(taskId, latestTask.version, {
-          note: `Sandbox execution completed successfully. Tests passed.`,
-          artifacts,
-          executionLog: {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            exitCode: result.exitCode,
-            timedOut: result.timedOut,
-            killed: result.killed,
+          {
+            onLogLine: (line: string) => {
+              // Throttle progress updates to max 10 per second
+              this._throttledProgress(taskId, 50, { note: 'Running tests in sandbox', logLine: line });
+            },
           },
-        });
-      } finally {
-        // Always cleanup temp directory
-        await cleanupTempDir(tmpDir);
+        );
+      } catch (error) {
+        if (this.isCancelled(taskId)) return;
+        throw error;
       }
+
+      // Check if cancelled while the job was queued/running
+      if (this.isCancelled(taskId)) return;
+
+      // Progress: complete
+      await this.progress(taskId, 100, { note: 'Tests passed, completing task' });
+
+      // Get latest task version for complete
+      const latestTask = await this.#client.getTask({ taskId });
+
+      // Files produced by the job become the task artifacts
+      const artifacts = result.files.map(
+        (file) => `data:text/plain;base64,${Buffer.from(file.content, 'utf8').toString('base64')}`,
+      );
+
+      await this.complete(taskId, latestTask.version, {
+        note: `Sandbox execution completed successfully. Tests passed.`,
+        artifacts,
+        executionLog: {
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          killed: result.killed,
+        },
+      });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       try {
         const latestTask = await this.#client.getTask({ taskId });
         // Get the executor result if available (attached to error)
-        const executionLog = error instanceof Error && 'result' in error
-          ? (error as { result?: { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; killed: boolean } }).result
-          : undefined;
+        const executionLog = error instanceof SandboxJobError ? error.result : undefined;
         await this.fail(taskId, latestTask.version, reason, {
-          stdout: executionLog?.stdout || '',
-          stderr: executionLog?.stderr || reason,
+          stdout: executionLog?.stdout ?? '',
+          stderr: executionLog?.stderr ?? reason,
           exitCode: executionLog?.exitCode ?? null,
           timedOut: executionLog?.timedOut ?? false,
           killed: executionLog?.killed ?? false,
@@ -294,50 +302,6 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
    * Collect generated artifacts from the sandbox directory.
    * Reads all files and returns them with their content for the complete payload.
    */
-  async #collectArtifacts(tmpDir: string): Promise<string[]> {
-    const { promises: fs } = await import('node:fs');
-    const { join, relative } = await import('node:path');
-
-    const artifacts: string[] = [];
-    const MAX_TOTAL_SIZE = 1024 * 1024; // 1 MB total limit
-    const MAX_FILE_SIZE = 100 * 1024; // 100 KB per file
-    let totalSize = 0;
-
-    async function collectFiles(dir: string): Promise<void> {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name);
-        if (entry.isDirectory()) {
-          await collectFiles(fullPath);
-        } else if (entry.isFile()) {
-          // Skip large files
-          const stats = await fs.stat(fullPath);
-          if (stats.size > MAX_FILE_SIZE) {
-            console.warn(`[SandboxedOpenAIAdapter] Skipping large file ${entry.name} (${stats.size} bytes > ${MAX_FILE_SIZE})`);
-            continue;
-          }
-
-          const content = await fs.readFile(fullPath, 'utf8');
-          const fileSize = Buffer.byteLength(content, 'utf8');
-
-          // Check total size limit
-          if (totalSize + fileSize > MAX_TOTAL_SIZE) {
-            console.warn(`[SandboxedOpenAIAdapter] Total artifact size limit reached, skipping ${entry.name}`);
-            continue;
-          }
-
-          totalSize += fileSize;
-          const relativePath = relative(tmpDir, join(dir, entry.name));
-          artifacts.push(`data:text/plain;base64,${Buffer.from(content, 'utf8').toString('base64')}`);
-          console.log(`[SandboxedOpenAIAdapter] Collected artifact: ${relativePath} (${fileSize} bytes)`);
-        }
-      }
-    }
-
-    await collectFiles(tmpDir);
-    return artifacts;
-  }
-
   #emitError(taskId: string, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[SandboxedOpenAIAdapter] task ${taskId} failed: ${message}`);
@@ -346,6 +310,9 @@ export class SandboxedOpenAIAdapter extends OpenAIAdapter {
   override close(): void {
     super.close();
     this.#executor = this.#createSandboxExecutor();
+    // A remote queue survives close() (it is shared infrastructure); only the
+    // in-process queue is rebuilt around the new executor.
+    this.#queue = this.#remoteQueue ?? new InMemorySandboxQueue(this.#executor);
   }
 }
 

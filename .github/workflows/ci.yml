@@ -93,6 +93,16 @@ jobs:
     # Real Docker isolation checks (network / read-only rootfs / non-root uid /
     # memory cap / timeout kill). Fails the build if any probe fails.
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -104,6 +114,11 @@ jobs:
         run: docker build -t agentmesh/sandbox:latest -f docker/sandbox.Dockerfile .
       - name: npm run verify:sandbox
         run: npm run verify:sandbox
+      - name: queue round-trip (real redis + real bullmq worker)
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/0
+          SANDBOX_MODE: docker
+        run: node scripts/verify-queue.mjs
 
   audit-cron:
     name: audit (cron, advisory)

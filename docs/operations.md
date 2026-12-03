@@ -168,6 +168,36 @@ curl -s --unix-socket /var/run/docker.sock http://localhost/version >/dev/null &
 
 最后一行只是提醒你核对：宿主机上原始 socket 当然存在，关键是**服务容器里看不到它**。
 
+### 异步沙箱队列（BullMQ + Redis）
+
+```bash
+# compose 里已包含 redis 与 sandbox-worker；只需提供 agent 侧的队列地址
+SANDBOX_QUEUE_URL=redis://redis:6379/0 \
+SANDBOX_MODE=docker \
+  docker compose -f docker/compose.yaml up -d --build
+docker compose logs -f sandbox-worker      # 每个任务的日志行都带 taskId 前缀
+```
+
+- **开关**：agent 侧读 `SANDBOX_QUEUE_URL`（优先）或 `REDIS_URL`；两个都不设 = 进程内执行，
+  demo 行为不变。`none` / 空字符串同样表示关闭。
+- **worker 环境变量**：`REDIS_URL`（必填）、`SANDBOX_CONCURRENCY`（1-32，默认 2）、
+  `SANDBOX_MODE`（生产必须 `docker`）、`SANDBOX_TMP_DIR`（容器里跑 worker 时必须设成
+  与宿主共享的目录）。
+- **共享路径**：worker 把任务目录 bind mount 给 daemon，daemon 解析宿主路径。compose 用
+  `/var/lib/agentmesh/work:/work` + `SANDBOX_TMP_DIR=/work`；**跨机部署不成立**，需要
+  NFS/对象存储，或让 worker 与 daemon 同机。
+- **排障顺序**：
+  1. `redis-cli -h <host> ping` → 队列连不上时 agent 会在 `enqueue` 阶段就失败（任务 fail，不会挂住）；
+  2. `docker compose logs sandbox-worker` 里有没有 `consuming agentmesh-sandbox`；
+  3. 任务卡在 `in_progress` → 看 worker 是否在跑、job 是否进了 `failed`
+     （`failed` 只代表 worker 崩了/租约丢失；测试不过会以 `{ok:false}` 正常返回）；
+  4. `redis-cli keys 'bull:agentmesh-sandbox:*'` 看积压，必要时加 worker 副本或调 concurrency。
+- **容量**：每个并发 job 占 0.5 核 / 256MiB（容器限额），worker 自身约 100MiB；按
+  `并发数 × 0.6` 核估 CPU。Redis 只存 job 数据（文件内联，单 job 上限约 1MiB 产物），
+  不是数据仓库。
+- **升级/回滚**：队列契约是 `SandboxJobRequest`；改字段要保证新旧 worker 都能读，
+  或者先停 worker 再改 agent 端。回滚只需把 agent 的 `SANDBOX_QUEUE_URL` 去掉，立即退回进程内执行。
+
 ## M9 运行时签字（**已签署**，2026-11-28，InstaBox 01）
 
 - 环境：Docker 29.8.2 / Compose v5.6.0（`docker version` / `docker compose version`

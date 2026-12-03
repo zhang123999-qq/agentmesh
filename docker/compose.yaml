@@ -36,6 +36,22 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Queue backend for async sandbox execution. Not published to the host: only
+  # the server, the worker and (optionally) agents on the compose network reach it.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
   server:
     build:
       context: ..
@@ -72,6 +88,39 @@ services:
       start_period: 15s
     stop_grace_period: 20s
 
+  # Consumes the sandbox queue. Same image as the server, different entrypoint,
+  # so it can be scaled horizontally without extra API replicas.
+  sandbox-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    command: ["node", "apps/server/dist/sandbox-worker.js"]
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379/0
+      SANDBOX_MODE: ${SANDBOX_MODE:-docker}
+      SANDBOX_CONCURRENCY: ${SANDBOX_CONCURRENCY:-2}
+      SANDBOX_TIMEOUT_MS: ${SANDBOX_TIMEOUT_MS:-300000}
+      # Bind-mount source for task workspaces. Must be a HOST path (the daemon
+      # resolves it), so it is mounted at the same path inside this container.
+      SANDBOX_TMP_DIR: /work
+      # Only the proxy, never /var/run/docker.sock.
+      DOCKER_HOST: tcp://socket-proxy:2375
+    volumes:
+      - /var/lib/agentmesh/work:/work
+    depends_on:
+      redis:
+        condition: service_healthy
+      socket-proxy:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -95,5 +144,6 @@ secrets:
 
 volumes:
   agentmesh_data:
+  redis_data:
   caddy_data:
   caddy_config:

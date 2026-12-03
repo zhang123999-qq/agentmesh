@@ -26,6 +26,8 @@
     "verify:docker": "npm run build && node docker/verify-local.mjs",
     "sandbox:build": "docker build -f docker/sandbox.Dockerfile -t agentmesh/sandbox:latest .",
     "verify:sandbox": "npm run build && node docker/verify-sandbox.mjs",
+    "sandbox:worker": "node apps/server/dist/sandbox-worker.js",
+    "verify:queue": "npm run build && node scripts/verify-queue.mjs",
     "clean": "npm run clean --workspaces --if-present"
   },
   "overrides": {

@@ -12,6 +12,7 @@ import {
 import {
   AccountsService,
   createLogger,
+  createSandboxQueueFromEnv,
   createTokenService,
   loadConfig,
   startServer,
@@ -131,6 +132,15 @@ export async function runDemoSandbox(): Promise<DemoResult> {
   const seeded = accounts.seedAdmin({ name: 'demo-admin' });
   if (seeded.secret === undefined) throw new Error('seedAdmin did not return a secret');
 
+  // Optional async queue. With REDIS_URL / SANDBOX_QUEUE_URL set, generated code
+  // is handed to a sandbox worker (npm run sandbox:worker) instead of running
+  // inside this process; the task still completes from here once the worker
+  // reports back.
+  const sandboxQueue = createSandboxQueueFromEnv(process.env);
+  if (sandboxQueue !== undefined) {
+    console.log('[demo:sandbox] async sandbox queue enabled (BullMQ)');
+  }
+
   const app = await startServer({
     config: loadConfig({
       NODE_ENV: 'test',
@@ -209,6 +219,7 @@ export async function runDemoSandbox(): Promise<DemoResult> {
           timeoutMs: 60_000,
           maxOutputBytes: 2 * 1024 * 1024,
         },
+        ...(sandboxQueue === undefined ? {} : { queue: sandboxQueue }),
       },
     );
     await coderAdapter.register();
@@ -295,6 +306,7 @@ export async function runDemoSandbox(): Promise<DemoResult> {
     };
 
     coderAdapter.close();
+    await sandboxQueue?.close();
     plannerClient.close();
     coderClient.close();
     await app.close();
@@ -307,6 +319,7 @@ export async function runDemoSandbox(): Promise<DemoResult> {
     };
   } catch (error) {
     coderAdapter?.close();
+    await sandboxQueue?.close();
     plannerClient.close();
     coderClient.close();
     await app.close();
