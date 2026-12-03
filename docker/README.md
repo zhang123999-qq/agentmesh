@@ -19,7 +19,7 @@ the server down gracefully.
   bytes; weak values fail fast.
 - **TLS:** **Caddy** terminates TLS. Local/default uses `tls internal`; for
   production set `DOMAIN` and `CADDY_TLS_DIRECTIVE=` (empty) so Caddy obtains a
-  public certificate. `ALLOWED_ORIGINS` must list the exact `https://DOMAIN`.
+  public certificate. `ALLOWED_ORIGINS` must list the exact `https://DOMAIN`. The Capacitor Android app's WebView origin is `https://localhost`, so a production deployment serving the app must also list `https://localhost` in `ALLOWED_ORIGINS`; otherwise the app's WebSocket handshake is rejected (403) and surfaces as 1006.
 - **Data/backup:** named volume `agentmesh_data` mounted at `/app/data`, mode
   `700`, owned by the non-root `app` user. `agentmesh-backup` uses
   better-sqlite3's online backup API (includes committed WAL).

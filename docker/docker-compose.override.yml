@@ -1,0 +1,10 @@
+# Phoenix ARM production deployment (agentmesh.hujlekjdsa.eu.org).
+# Host nginx owns 80/443 and terminates TLS (certbot), so Caddy is disabled
+# (profile) and the server is published on loopback only for nginx to proxy.
+# The admin UI's static files are served directly by host nginx.
+services:
+  server:
+    ports:
+      - "127.0.0.1:8787:8787"
+  caddy:
+    profiles: ["caddy"]

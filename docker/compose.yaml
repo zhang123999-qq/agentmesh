@@ -32,7 +32,6 @@ services:
     ports:
       # Host-run agents/workers connect via DOCKER_HOST=tcp://127.0.0.1:2375.
       - "127.0.0.1:2375:2375"
-    read_only: true
     security_opt:
       - no-new-privileges:true
 
