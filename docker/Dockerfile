@@ -52,6 +52,10 @@ COPY --from=build /app/packages/store/package.json ./packages/store/package.json
 COPY --from=build /app/packages/store/dist ./packages/store/dist
 COPY --from=build /app/packages/core/package.json ./packages/core/package.json
 COPY --from=build /app/packages/core/dist ./packages/core/dist
+COPY --from=build /app/packages/adapters/package.json ./packages/adapters/package.json
+COPY --from=build /app/packages/adapters/dist ./packages/adapters/dist
+COPY --from=build /app/packages/sdk/package.json ./packages/sdk/package.json
+COPY --from=build /app/packages/sdk/dist ./packages/sdk/dist
 
 COPY docker/entrypoint.sh /usr/local/bin/agentmesh-entrypoint
 COPY docker/backup.sh /usr/local/bin/agentmesh-backup
