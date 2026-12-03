@@ -24,7 +24,7 @@
     "demo:real": "npm run build && npm run demo:real -w @agentmesh/mock-agents",
     "drill:restore": "npm run build && node scripts/production-restore-drill.mjs",
     "verify:docker": "npm run build && node docker/verify-local.mjs",
-    "sandbox:build": "docker build -f docker/sandbox.Dockerfile -t agentmesh/sandbox:latest docker",
+    "sandbox:build": "docker build -f docker/sandbox.Dockerfile -t agentmesh/sandbox:latest .",
     "verify:sandbox": "npm run build && node docker/verify-sandbox.mjs",
     "clean": "npm run clean --workspaces --if-present"
   },
