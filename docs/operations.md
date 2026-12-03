@@ -184,8 +184,15 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
   `SANDBOX_MODE`（生产必须 `docker`）、`SANDBOX_TMP_DIR`（容器里跑 worker 时必须设成
   与宿主共享的目录）。
 - **共享路径**：worker 把任务目录 bind mount 给 daemon，daemon 解析宿主路径。compose 用
-  `/var/lib/agentmesh/work:/work` + `SANDBOX_TMP_DIR=/work`；**跨机部署不成立**，需要
-  NFS/对象存储，或让 worker 与 daemon 同机。
+  `${SANDBOX_WORK_DIR:-/var/lib/agentmesh/work}:/work` + `SANDBOX_TMP_DIR=/work`；**跨机部署
+  不成立**，需要 NFS/对象存储，或让 worker 与 daemon 同机。
+- **目录不需要预先创建**：`docker/entrypoint.sh` 在降权前以 root 执行
+  `mkdir -p "$SANDBOX_TMP_DIR"` + `chmod 1777`，因此宿主目录缺失或由 Docker 以
+  `root:root 0755` 创建都能自愈。`1777` 是必须的：worker 以 uid 10001 运行、沙箱容器以
+  uid 1000 运行，两者都要能写同一挂载点（沙箱镜像里的 `/workspace` 同样是 1777）。
+  想换宿主路径就设 `SANDBOX_WORK_DIR=/data/agentmesh-work`，不要手改 compose。
+- **启动自检**：worker 启动时会 `prepareSandboxWorkDir()` 探测目录可写性，不通过就带着
+  可执行的修复建议直接退出 `1`，而不是让第一个 job 在容器里 EACCES。
 - **排障顺序**：
   1. `redis-cli -h <host> ping` → 队列连不上时 agent 会在 `enqueue` 阶段就失败（任务 fail，不会挂住）；
   2. `docker compose logs sandbox-worker` 里有没有 `consuming agentmesh-sandbox`；

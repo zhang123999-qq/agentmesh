@@ -104,11 +104,14 @@ services:
       SANDBOX_TIMEOUT_MS: ${SANDBOX_TIMEOUT_MS:-300000}
       # Bind-mount source for task workspaces. Must be a HOST path (the daemon
       # resolves it), so it is mounted at the same path inside this container.
+      # The directory does not need to exist beforehand: entrypoint.sh creates it
+      # as root and sets mode 1777 so both this worker and the sandbox uid (1000)
+      # can write. Point SANDBOX_WORK_DIR elsewhere to use a different host path.
       SANDBOX_TMP_DIR: /work
       # Only the proxy, never /var/run/docker.sock.
       DOCKER_HOST: tcp://socket-proxy:2375
     volumes:
-      - /var/lib/agentmesh/work:/work
+      - ${SANDBOX_WORK_DIR:-/var/lib/agentmesh/work}:/work
     depends_on:
       redis:
         condition: service_healthy

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { writeFile, mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -134,6 +135,32 @@ describe('handleSandboxJob', () => {
       expect(outcome.result.files.map((file) => file.path)).toEqual(['index.js', 'out.txt']);
     }
   });
+
+  it('creates the job workspace under the worker work root (shared host path)', async () => {
+    // docker mode: the daemon resolves the bind source on the host, so the job
+    // must land in the mounted work root rather than the worker's private /tmp.
+    const workRoot = await mkdtempRoot();
+    const seen: string[] = [];
+
+    const outcome = await handleSandboxJob(
+      REQUEST,
+      fakeExecutor((cwd) => {
+        seen.push(cwd);
+        return { exitCode: 0, stdout: '' };
+      }),
+      {},
+      { baseDir: workRoot },
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(seen[0]?.startsWith(workRoot)).toBe(true);
+    // Only the job directory is cleaned up; the shared root survives.
+    expect(await readdir(workRoot)).toEqual([]);
+  });
+
+  async function mkdtempRoot(): Promise<string> {
+    return mkdtemp(join(tmpdir(), 'agentmesh-server-queue-test-'));
+  }
 
   it('returns domain failures instead of throwing, keeping stdout/stderr', async () => {
     const outcome = await handleSandboxJob(

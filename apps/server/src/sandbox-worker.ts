@@ -20,6 +20,7 @@
 import { createExecutor, resolveSandboxMode } from '@agentmesh/adapters';
 
 import { createSandboxWorker, parseRedisConnection } from './sandbox-queue.js';
+import { prepareSandboxWorkDir } from './sandbox-workdir.js';
 
 declare const process: {
   env: Record<string, string | undefined>;
@@ -72,6 +73,14 @@ async function main(): Promise<void> {
   // host, the bind-mount source must be a host path. Point SANDBOX_TMP_DIR at a
   // host directory that is also mounted at the same path inside this container.
   const tmpDir = (process.env.SANDBOX_TMP_DIR ?? '').trim();
+  if (tmpDir !== '') {
+    // Fail here, with a fixable message, rather than EACCES inside the first job.
+    const report = await prepareSandboxWorkDir(tmpDir);
+    log(
+      `workspace root ${report.path} ready` +
+        `${report.created ? ' (created)' : ''}${report.relaxed ? ' (permissions relaxed to 1777)' : ''}`,
+    );
+  }
   const executor = createExecutor({
     mode: config.sandboxMode,
     tmpDir: tmpDir === '' ? undefined : tmpDir,
@@ -81,6 +90,7 @@ async function main(): Promise<void> {
     redisUrl: config.redisUrl,
     concurrency: config.concurrency,
     executor,
+    ...(tmpDir === '' ? {} : { workRoot: tmpDir }),
     onLogLine: (taskId, line) => log(`${taskId}: ${line}`),
   });
 

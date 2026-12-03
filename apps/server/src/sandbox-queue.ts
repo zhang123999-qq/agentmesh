@@ -31,6 +31,7 @@ import {
   type SandboxJobQueue,
   type SandboxJobRequest,
   type SandboxJobResult,
+  type SandboxJobRunOptions,
 } from '@agentmesh/adapters';
 
 export const SANDBOX_QUEUE_NAME = 'agentmesh-sandbox';
@@ -49,6 +50,12 @@ export interface SandboxWorkerOptions {
   /** Defaults to `createExecutor()` driven by `SANDBOX_MODE`. */
   readonly executor?: Executor;
   readonly onLogLine?: (taskId: string, line: string) => void;
+  /**
+   * Workspace root the job directory is created in. Set it to `SANDBOX_TMP_DIR`
+   * when docker mode is on: the daemon resolves the path on the host, so the
+   * worker must write where it has a shared mount, not into its own /tmp.
+   */
+  readonly workRoot?: string;
 }
 
 /**
@@ -108,9 +115,10 @@ export async function handleSandboxJob(
   request: SandboxJobRequest,
   executor: Executor,
   handlers: SandboxJobHandlers = {},
+  runOptions: SandboxJobRunOptions = {},
 ): Promise<SandboxJobOutcome> {
   try {
-    return { ok: true, result: await runSandboxJob(executor, request, handlers) };
+    return { ok: true, result: await runSandboxJob(executor, request, handlers, runOptions) };
   } catch (error) {
     if (error instanceof SandboxJobError) {
       return { ok: false, message: error.message, result: error.result };
@@ -131,13 +139,18 @@ export function createSandboxWorker(options: SandboxWorkerOptions): SandboxWorke
     SANDBOX_QUEUE_NAME,
     async (job) => {
       const request = job.data;
-      return handleSandboxJob(request, executor, {
-        onLogLine: (line) => {
-          // Progress is best effort: a dropped update must never fail the job.
-          void job.updateProgress({ line }).catch(() => undefined);
-          options.onLogLine?.(request.taskId, line);
+      return handleSandboxJob(
+        request,
+        executor,
+        {
+          onLogLine: (line) => {
+            // Progress is best effort: a dropped update must never fail the job.
+            void job.updateProgress({ line }).catch(() => undefined);
+            options.onLogLine?.(request.taskId, line);
+          },
         },
-      });
+        options.workRoot === undefined ? {} : { baseDir: options.workRoot },
+      );
     },
     {
       connection: parseRedisConnection(options.redisUrl),
