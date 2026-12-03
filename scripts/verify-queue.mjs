@@ -7,13 +7,18 @@
  *
  * Checks:
  *   1. a passing job is consumed, its log lines stream back to the producer,
- *      and produced files are returned;
+ *      produced files are returned, and the container can write back into a
+ *      workspace root the worker created with mode 0700;
  *   2. a failing job is reported as a domain failure with the real exit code
  *      and stderr (not a generic "job failed");
  *   3. jobId === taskId prevents a duplicate container for the same task.
  *
  * Exits non-zero on the first failed check so CI can gate on it.
  */
+
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { Queue } from 'bullmq';
 
@@ -41,7 +46,15 @@ const PASSING = {
     {
       path: 'package.json',
       content: JSON.stringify(
-        { name: 'queue-probe', version: '1.0.0', scripts: { test: 'node -e "console.log(\'queue-ok\')"' } },
+        {
+          name: 'queue-probe',
+          version: '1.0.0',
+          scripts: {
+            // Writes *from inside the container*: proves the sandbox uid can
+            // write back into a workspace the worker owns (see workRoot below).
+            test: 'node -e "console.log(\'queue-ok\'); require(\'fs\').writeFileSync(\'artifact.txt\', \'from-container\')"',
+          },
+        },
         null,
         2,
       ),
@@ -87,7 +100,14 @@ async function main() {
     }
   }
 
-  const worker = createSandboxWorker({ redisUrl, executor, concurrency: 1 });
+  // Deliberately hostile workspace root: created by the worker, mode 0700, so
+  // only the `chmod 1777` on the per-task directory lets the sandbox container
+  // (a different uid) write its artifacts back.
+  const workRoot = await mkdtemp(join(tmpdir(), 'agentmesh-verify-work-'));
+  await chmod(workRoot, 0o700);
+  console.log(`workRoot=${workRoot} (mode 0700)\n`);
+
+  const worker = createSandboxWorker({ redisUrl, executor, concurrency: 1, workRoot });
   const queue = createSandboxQueueFromEnv({ REDIS_URL: redisUrl, SANDBOX_QUEUE_URL: redisUrl });
 
   try {
@@ -102,6 +122,11 @@ async function main() {
       'produced files returned',
       passing.files.some((file) => file.path === 'package.json'),
       `files=${passing.files.map((file) => file.path).join(',') || '(none)'}`,
+    );
+    record(
+      'container can write back into the worker workspace',
+      passing.files.some((file) => file.path === 'artifact.txt' && file.content === 'from-container'),
+      `artifact=${passing.files.find((file) => file.path === 'artifact.txt')?.content ?? '(missing)'}`,
     );
     record(
       'log lines streamed to producer',
@@ -131,6 +156,7 @@ async function main() {
   } finally {
     await queue.close();
     await worker.close();
+    await rm(workRoot, { recursive: true, force: true }).catch(() => undefined);
   }
 
   console.log('\n');
