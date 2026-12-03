@@ -389,10 +389,9 @@ export default function AgentsPage() {
                   >
                     <option value="agent">agent</option>
                     <option value="observer">observer</option>
-                    <option value="workspace_admin">workspace_admin</option>
                   </select>
                   <p style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 4 }}>
-                    管理员（admin）角色不能通过邀请发放。
+                    管理员（admin）不能通过邀请发放；workspace_admin 只适合后台代管，收发消息会被拒，别发给手机账号。
                   </p>
                 </div>
               )}
