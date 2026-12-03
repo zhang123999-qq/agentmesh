@@ -1,23 +1,29 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSdk } from '@/lib/sdk-provider';
 import { saveSession } from '@/lib/session';
 import { useToast } from '@/lib/toast';
 import { mapLoginError } from '@/lib/admin-errors';
+import { resolveWsUrl } from '@/lib/ws-url';
 
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { client, connect, markAuthenticated } = useSdk();
+  const { client, connect, markAuthenticated, serverUrl, setServerUrl } = useSdk();
   const { showToast } = useToast();
   const redirectTo = searchParams.get('redirect') || '/dashboard';
 
   const [agentId, setAgentId] = useState('');
   const [secret, setSecret] = useState('');
+  const [wsUrl, setWsUrl] = useState(serverUrl);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setWsUrl(serverUrl);
+  }, [serverUrl]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -31,17 +37,18 @@ export default function LoginPage() {
     }
 
     try {
+      // Validate + persist the endpoint first: an invalid address should fail
+      // here with a clear message, not as an opaque transport error later.
+      setServerUrl(wsUrl);
+
       // 先断开现有连接
       if (client.state !== 'closed') {
         client.close();
       }
 
-      // 获取 WebSocket URL
-      const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8787/ws';
-
       // connect() returns the NEW client; authenticate on it (the context's
       // `client` is the pre-reconnect reference and would be closed).
-      const active = await connect(wsUrl);
+      const active = await connect(resolveWsUrl());
 
       const result = await active.authenticate({
         agentId: agentId.trim(),
@@ -143,6 +150,31 @@ export default function LoginPage() {
             )}
           </button>
         </form>
+
+        <details style={{ marginTop: 16 }}>
+          <summary
+            style={{ cursor: 'pointer', fontSize: 12, color: 'var(--fg-muted)' }}
+          >
+            服务器地址（打包版可切换环境）
+          </summary>
+          <div className="form-group" style={{ marginTop: 12 }}>
+            <label htmlFor="wsUrl">WebSocket 地址</label>
+            <input
+              id="wsUrl"
+              type="text"
+              value={wsUrl}
+              onChange={(e) => setWsUrl(e.target.value)}
+              placeholder="wss://your-domain/ws"
+              disabled={loading}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <p style={{ marginTop: 6, fontSize: 11, color: 'var(--fg-muted)' }}>
+              生产环境请使用 <code>wss://</code>；<code>ws://</code> 仅在模拟器或局域网调试时可用。
+              留空则恢复为安装包内置地址。
+            </p>
+          </div>
+        </details>
 
         <p style={{ marginTop: 16, fontSize: 12, color: 'var(--fg-muted)' }}>
           只有 admin 角色可登录管理后台。Agent 请使用 CLI 或 SDK。

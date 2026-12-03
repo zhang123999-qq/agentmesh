@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useSdk } from '@/lib/sdk-provider';
 import type { TaskView } from '@agentmesh/sdk';
 
@@ -54,10 +54,12 @@ interface TaskDetailView {
   streamingLogLoading: boolean;
 }
 
-export default function TaskDetailPage() {
-  const params = useParams();
+function TaskDetailContent() {
+  // Static export (`output: 'export'`) cannot pre-render an unknown runtime
+  // segment like `/tasks/[id]`, so the task id travels in the query string.
+  const searchParams = useSearchParams();
   const { client } = useSdk();
-  const taskId = params.id as string;
+  const taskId = searchParams.get('id') ?? '';
 
   const [taskDetail, setTaskDetail] = useState<TaskDetailView>({
     task: null,
@@ -149,6 +151,17 @@ export default function TaskDetailPage() {
       if (unsubscribeDependency) unsubscribeDependency();
     };
   }, [client, taskId]);
+
+  if (!taskId) {
+    return (
+      <div className="card" style={{ padding: 32, textAlign: 'center' }}>
+        <p style={{ color: 'var(--fg-muted)' }}>缺少任务 ID，请从任务列表进入详情页。</p>
+        <button className="btn btn-primary mt-4" onClick={() => window.history.back()}>
+          返回列表
+        </button>
+      </div>
+    );
+  }
 
   if (taskDetail.loading) {
     return (
@@ -497,5 +510,23 @@ export default function TaskDetailPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * `useSearchParams()` forces a client-side bailout during prerendering, so the
+ * static export needs an explicit Suspense boundary around it.
+ */
+export default function TaskDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center h-64">
+          <div className="spinner" style={{ width: 32, height: 32 }} />
+        </div>
+      }
+    >
+      <TaskDetailContent />
+    </Suspense>
   );
 }

@@ -179,11 +179,26 @@ BASE_URL=http://localhost:3000 ADMIN_AGENT_ID=agt_xxx ADMIN_SECRET=... \
 ```
 
 **M9 复用**：M9 运行时签字在 Docker 环境用同一份脚本跑通（2026-11-28，见
-[docs/operations.md](docs/operations.md)「M9 运行时签字」）。注意 Web 由 `next start`
-（`:3000`）提供，Caddy 只做 WS/TLS 入口，不直接服务 Web 页面；`BASE_URL` 始终指
-向 Web 自身（如 `http://localhost:3000`），WS 地址是构建时内联的
-`NEXT_PUBLIC_WS_URL`（如 `wss://localhost:8443/ws`），且 `ALLOWED_ORIGINS` 必须
-包含 Web 的 origin，内部 CA 场景下 Playwright 需 `ignoreHTTPSErrors`。
+[docs/operations.md](docs/operations.md)「M9 运行时签字」）。**自 2026-12-03 起 Web 是
+静态导出**（`next build` → `out/`，为 Android 壳服务），`next start` 不再可用，改用零依赖的
+`node scripts/serve-static.mjs apps/web/out --port 3000` 提供服务；Caddy 只做 WS/TLS 入口，
+不直接服务 Web 页面。`BASE_URL` 始终指向静态服务器（如 `http://localhost:3000`），WS 地址
+默认是构建时内联的 `NEXT_PUBLIC_WS_URL`（如 `wss://localhost:8443/ws`），打包版则可在登录页
+「服务器地址」里运行时覆盖；`ALLOWED_ORIGINS` 必须包含 Web 的 origin，内部 CA 场景下
+Playwright 需 `ignoreHTTPSErrors`。
+
+## Android 应用（静态导出 + Capacitor）
+
+管理后台可打成 APK：`apps/web` 静态导出后由 Capacitor 9 的 WebView 壳加载，不需要 Node 运行时。
+服务端仍在服务器上，APK 只是客户端。
+
+```bash
+npm run android:sync -w @agentmesh/web     # next build → out/ → cap sync android
+cd apps/web/android && ./gradlew assembleDebug
+```
+
+构建环境（JDK 21 + Android SDK，compileSdk 37）、签名、真机联调与验收清单见
+[docs/mobile-android.md](docs/mobile-android.md)。
 
 MVP 不强制覆盖率数字；自 2026-11-27 起以 `npm run coverage` 度量（advisory，无门槛），
 基线 87.84% 行覆盖（按包见 [docs/status.md](docs/status.md)），高风险盲区已补测并登记在技术债表
@@ -196,7 +211,7 @@ MVP 不强制覆盖率数字；自 2026-11-27 起以 `npm run coverage` 度量�
   - `verify`（**required**）：`npm ci` → `npm run verify` → 两条 audit（all / omit=dev）→ `npm run demo`，
     与本地四项门槛逐项一致。
   - `web-e2e`（**required**）：装 Playwright（`--no-save`，不改 lockfile）+ chromium，起真实本地栈
-    （build → `seed-admin` → server:8787 → `next start`:3000）跑 e2e（登录 → 频道 → 发消息）。
+    （build → `seed-admin` → server:8787 → `serve-static` 托管 `apps/web/out`) 跑 e2e（登录 → 频道 → 发消息）。
   - `coverage`（**advisory**）：`npm run coverage` 逐包度量并上传 `coverage/` artifact；**门槛未设**，
     不阻塞合并（decisions.md「覆盖率度量」）。
   - `audit-cron`（**advisory**）：每日 06:17 UTC 全量 audit（含 dev）。

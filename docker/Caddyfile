@@ -5,5 +5,17 @@
 {$DOMAIN:localhost} {
   {$CADDY_TLS_DIRECTIVE:tls internal}
   encode zstd gzip
+
+  # Security headers used to be emitted by Next.js (`headers()` in
+  # apps/web/next.config.mjs). The admin is now a static export for the Android
+  # shell too, and a static export cannot set response headers, so they are
+  # enforced here for every deployment that sits behind Caddy.
+  header {
+    X-Content-Type-Options nosniff
+    X-Frame-Options DENY
+    Referrer-Policy strict-origin-when-cross-origin
+    -Server
+  }
+
   reverse_proxy server:8787
 }

@@ -231,14 +231,17 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
     --audit-level=high` → `found 0 vulnerabilities`。
 - **Web smoke（M9 第 10 项）复用 US-021G 的 e2e**：2/2 通过（登录页渲染 +
   登录→建频道→发消息可见，2.6s）。正确走法（2026-11-28 实测，旧写法已废弃）：
-  Web 由 `next start`（`:3000`）提供，`BASE_URL` 始终指向 Web 自身
-  （如 `http://localhost:3000`），**不要**指向 Caddy origin——Caddy 不服务 Web 页面，
-  且 `ws://` 到 8080 会被 Caddy 自动 HTTPS 跳 308，WS 握手不跟跳转。
+  Web 自 2026-12-03 起为**静态导出**（`output: 'export'`，供 Android 壳复用）：
+  `next start` 不再可用，改用 `node scripts/serve-static.mjs apps/web/out --port 3000`。
+  `BASE_URL` 始终指向该静态服务器（如 `http://localhost:3000`），**不要**指向 Caddy origin
+  ——Caddy 不服务 Web 页面，且 `ws://` 到 8080 会被 Caddy 自动 HTTPS 跳 308，WS 握手不跟跳转。
+  安全响应头（nosniff / X-Frame-Options / Referrer-Policy）已从 Next 移到 `docker/Caddyfile`。
   ```bash
   # 目标机一次性：装 Playwright 与 Chromium
   npm i -D @playwright/test -w @agentmesh/web && npx playwright install chromium
   # Web 构建时内联 WS 地址（wss + Caddy HTTPS 口），并把 Web origin 加进白名单：
   NEXT_PUBLIC_WS_URL=wss://localhost:8443/ws npm run build -w @agentmesh/web
+  node scripts/serve-static.mjs apps/web/out --port 3000 &
   ALLOWED_ORIGINS=https://localhost,http://localhost:3000 docker compose up -d
   # 内部 CA 场景下 Playwright 须 ignoreHTTPSErrors（生产用可信证书则不需要）；
   # 另见 apps/web/e2e/playwright.local.config.ts 的用法

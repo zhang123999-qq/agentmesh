@@ -35,7 +35,7 @@ test -n "$ADMIN_SECRET"
 SERVER_LOG="$(mktemp)"; WEB_LOG="$(mktemp)"
 node apps/server/dist/index.js >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
-nohup npm run start -w @agentmesh/web -- -p "$WEB_PORT" >"$WEB_LOG" 2>&1 &
+nohup node scripts/serve-static.mjs apps/web/out --port "$WEB_PORT" >"$WEB_LOG" 2>&1 &
 WEB_PID=$!
 trap 'kill "$SERVER_PID" "$WEB_PID" 2>/dev/null || true' EXIT
 
