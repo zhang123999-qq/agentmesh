@@ -129,6 +129,45 @@ curl -kf https://localhost:8443/health
 - **JWT_SECRET 轮换**：替换 secret 后重启；所有 token 立即失效，需通知 agent 重新认证。
 - **无 Docker 环境**：`npm run verify:docker` 等价验证 health / migrate / backup。
 
+### 沙箱执行的生产部署（必须）
+
+AI 生成的代码只能在一次性容器里跑。`SANDBOX_MODE=docker` 时执行器需要访问 Docker API，
+**生产禁止把 `/var/run/docker.sock` 挂进服务容器**：该 socket 等价于宿主 root，任何能碰到它的进程
+都可以起一个 `--privileged -v /:/host` 的容器接管宿主机。
+
+允许的两种部署形态：
+
+1. **Socket Proxy（compose 默认）**：`docker/compose.yaml` 里的 `socket-proxy`
+   （`tecnativa/docker-socket-proxy:0.2.0`）只保留 `containers` 读 + `POST` + `DELETE` +
+   `ping`/`info`/`version`，关掉 `exec`/`images`/`build`/`networks`/`volumes`/`swarm`/`system`/
+   `auth`/`secrets`，socket 只读挂载，端口只绑 `127.0.0.1:2375`。
+   ```bash
+   SANDBOX_MODE=docker DOCKER_HOST=tcp://socket-proxy:2375 \
+     docker compose -f docker/compose.yaml up -d --build
+   ```
+2. **Rootless Docker**：以普通用户跑 `dockerd-rootless.sh`，执行器用该用户的
+   `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`。即使代理被绕过，逃逸也只落到该用户。
+
+**这套代理挡住什么、挡不住什么**（别过度相信它）：
+
+- 挡住：`exec`（不能在已有容器里再开进程）、`images`/`build`（不能拉任意镜像或构建）、
+  `volumes`/`networks`（不能挂宿主目录做新网络）、`swarm`/`system`/`secrets`（不能改守护进程、读密钥）。
+- **挡不住**：`POST /containers/create` 的请求体不被代理校验 —— 能直连代理的进程仍可以提交
+  带 `HostConfig.Binds` 或 `Privileged` 的容器。所以代理必须只绑 loopback / 只在内网可达，
+  且只有 AgentMesh 服务能连；真正的兜底是 **rootless dockerd** 或外层 userns-remap。
+- 沙箱容器本身不挂任何宿主 socket（`verify-sandbox` 的 `no host docker socket` 项会检查
+  `/var/run/docker.sock`、`/run/docker.sock` 都不存在，且容器内没有 `DOCKER_HOST`）。
+
+**上线自检**：
+
+```bash
+npm run sandbox:build                 # docker build -t agentmesh/sandbox:latest -f docker/sandbox.Dockerfile .
+npm run verify:sandbox                # 逐项 PASS/FAIL：uid / 只读根 / 工作区可写 / 断网 / 内存 / 超时 / 无 docker.sock
+curl -s --unix-socket /var/run/docker.sock http://localhost/version >/dev/null && echo raw-socket-still-there
+```
+
+最后一行只是提醒你核对：宿主机上原始 socket 当然存在，关键是**服务容器里看不到它**。
+
 ## M9 运行时签字（**已签署**，2026-11-28，InstaBox 01）
 
 - 环境：Docker 29.8.2 / Compose v5.6.0（`docker version` / `docker compose version`

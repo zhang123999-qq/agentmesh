@@ -22,7 +22,7 @@ const IMAGE = 'agentmesh/sandbox:latest';
 
 async function buildImage() {
   process.stdout.write(`Building ${IMAGE} ...\n`);
-  await run('docker', ['build', '-f', 'docker/sandbox.Dockerfile', '-t', IMAGE, 'docker'], {
+  await run('docker', ['build', '-f', 'docker/sandbox.Dockerfile', '-t', IMAGE, '.'], {
     timeout: 600_000,
   });
 }
@@ -97,6 +97,22 @@ async function main() {
     );
     if (r.exitCode !== 137 && !r.killed) throw new Error(`expected OOM kill, exit=${r.exitCode}`);
     return `exit=${r.exitCode}`;
+  });
+
+  await check('no host docker socket', async () => {
+    const script = [
+      'const fs = require("node:fs");',
+      'const sockets = ["/var/run/docker.sock", "/run/docker.sock"].filter((p) => fs.existsSync(p));',
+      'if (sockets.length > 0) { console.log("mounted:" + sockets.join(",")); process.exit(3); }',
+      'if (process.env.DOCKER_HOST) { console.log("DOCKER_HOST=" + process.env.DOCKER_HOST); process.exit(4); }',
+      'console.log("absent");',
+    ].join('');
+    const r = await executor.execute(workspace, 'node', ['-e', script], {
+      allowedCommands: ['node'],
+      timeoutMs: 10_000,
+    });
+    if (r.exitCode !== 0) throw new Error(r.stdout.trim() || `exit=${r.exitCode}`);
+    return 'no /var/run/docker.sock, no DOCKER_HOST';
   });
 
   await check('timeout kills runaway process', async () => {

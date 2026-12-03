@@ -50,6 +50,12 @@ export interface DockerExecutorOptions extends ExecutorOptions {
   readonly user?: string;
   /** Container path the task directory is mounted at. */
   readonly mountPath?: string;
+  /**
+   * Docker API endpoint: `tcp://host:port`, `unix:///path` or `npipe:////./pipe/name`.
+   * Falls back to `DOCKER_HOST`, then the platform default socket. In production
+   * point this at a socket proxy instead of the raw daemon socket.
+   */
+  readonly dockerHost?: string;
 }
 
 export interface DockerInfo {
@@ -92,19 +98,68 @@ export interface DockerExecutorConfig {
   readonly maxOutputBytes: number;
   readonly allowedCommands: readonly string[];
   readonly user: string;
-  readonly dockerSocketPath: string | undefined;
+  /** Resolved endpoint, for logs/health output (never contains credentials). */
+  readonly dockerEndpoint: string;
   readonly onLogLine: ((line: string) => void) | undefined;
 }
 
 type Rejection = { readonly ok: false; readonly reason: string };
 type Accepted = { readonly ok: true; readonly path: string };
 
-function defaultDockerSocket(): string | undefined {
-  // Let dockerode pick its platform default when the code runs on the usual
-  // Linux/Windows hosts; an explicit value only comes from configuration.
-  if (platform() === 'win32') return undefined;
-  if (process.env.DOCKER_HOST !== undefined) return undefined;
-  return '/var/run/docker.sock';
+export interface DockerEndpoint {
+  /** Human-readable endpoint (`tcp://socket-proxy:2375`, `unix:///var/run/docker.sock`). */
+  readonly display: string;
+  readonly options: Docker.DockerOptions;
+}
+
+function platformDefaultHost(): string {
+  return platform() === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
+}
+
+/**
+ * Resolve a Docker endpoint without ever falling back to a broader transport.
+ * Priority: explicit socket path > explicit host > `DOCKER_HOST` > platform default.
+ */
+export function resolveDockerEndpoint(explicitSocketPath?: string, explicitHost?: string): DockerEndpoint {
+  const raw = explicitSocketPath ?? explicitHost ?? process.env.DOCKER_HOST ?? platformDefaultHost();
+  return parseDockerEndpoint(raw);
+}
+
+export function parseDockerEndpoint(raw: string): DockerEndpoint {
+  const value = raw.trim();
+  if (value === '') throw new TypeError('Docker endpoint must not be empty');
+
+  if (value.startsWith('unix://')) {
+    const socketPath = value.slice('unix://'.length);
+    if (!socketPath.startsWith('/')) throw new TypeError(`Invalid unix socket path "${value}"`);
+    return { display: value, options: { socketPath } };
+  }
+
+  if (value.startsWith('npipe://')) {
+    const socketPath = value.slice('npipe://'.length);
+    if (!socketPath.startsWith('//')) throw new TypeError(`Invalid named pipe "${value}"`);
+    return { display: value, options: { socketPath } };
+  }
+
+  if (value.startsWith('tcp://') || value.startsWith('http://')) {
+    let url: URL;
+    try {
+      url = new URL(value.replace(/^tcp:\/\//, 'http://'));
+    } catch {
+      throw new TypeError(`Invalid Docker endpoint "${value}"`);
+    }
+    const port = url.port === '' ? 2375 : Number(url.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
+      throw new TypeError(`Invalid Docker endpoint port in "${value}"`);
+    }
+    // The socket proxy speaks plain HTTP on an internal network; TLS endpoints
+    // are expected to be terminated elsewhere and are intentionally unsupported.
+    return { display: value, options: { host: url.hostname, port, protocol: 'http' } };
+  }
+
+  if (value.startsWith('/')) return { display: `unix://${value}`, options: { socketPath: value } };
+
+  throw new TypeError(`Unsupported Docker endpoint "${value}". Use tcp://, unix:// or npipe://`);
 }
 
 function defaultUser(): string {
@@ -273,6 +328,7 @@ export class DockerExecutor implements Executor {
   readonly #config: DockerExecutorConfig;
 
   constructor(options: DockerExecutorOptions = {}) {
+    const endpoint = resolveDockerEndpoint(options.dockerSocketPath, options.dockerHost);
     this.#config = {
       image: options.image ?? DEFAULTS.image,
       cpuQuota: options.cpuQuota ?? DEFAULTS.cpuQuota,
@@ -287,13 +343,11 @@ export class DockerExecutor implements Executor {
       maxOutputBytes: options.maxOutputBytes ?? DEFAULTS.maxOutputBytes,
       allowedCommands: options.allowedCommands ?? DEFAULT_ALLOWED_COMMANDS,
       user: options.user ?? defaultUser(),
-      dockerSocketPath: options.dockerSocketPath ?? defaultDockerSocket(),
+      dockerEndpoint: endpoint.display,
       onLogLine: options.onLogLine,
     };
 
-    this.#docker = new Docker(
-      this.#config.dockerSocketPath === undefined ? {} : { socketPath: this.#config.dockerSocketPath },
-    );
+    this.#docker = new Docker(endpoint.options);
   }
 
   get config(): Readonly<DockerExecutorConfig> {

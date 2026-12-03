@@ -1523,7 +1523,7 @@ Schema 映射（逐项）：
   - `createExecutor({ mode })` + `resolveSandboxMode()` 读 `SANDBOX_MODE`，默认 `local`，
     非法值直接抛错（不静默降级）；
   - `isAvailable()` / `getInfo()` 供健康检查与运维使用。
-- 新增 `docker/sandbox.Dockerfile`，`docker/sandbox.Dockerfile` 构建上下文为 `docker/`。
+- 新增 `docker/sandbox.Dockerfile`，构建上下文为仓库根目录（`.`），CI 与 `npm run sandbox:build` 保持一致。
 - `SandboxedOpenAIAdapter` 改为通过 `createExecutor()` 构造，`close()` 重建时同样走工厂。
 - `docker/verify-sandbox.mjs`（`npm run verify:sandbox`）：对真实引擎逐项打印隔离证据。
 
@@ -1591,3 +1591,55 @@ User=<host uid>:<host gid>（host 为 root 时强制 1000:1000）
    在沙箱里直接失败。
 3. 容器用户不固定为 1000，而是复用宿主 UID/GID（宿主为 root 时强制 1000），
    否则 bind mount 进来的文件在 Linux 上会变成不可读/不可删。
+
+## Docker Socket 加固（Socket Proxy，2026-12-03）
+
+> **背景**：上一节把“执行”搬进了容器，但执行器本身仍然通过
+> `/var/run/docker.sock` 直连守护进程。这个 socket 是宿主 root 的等价物：
+> 挂进任何一个容器，就等于把宿主机交出去。攻击面从“AI 生成的代码”下移到了
+> “能读到 socket 的任意进程”。
+
+### 三个决策
+
+| 决策 | 选择 | 理由 |
+| --- | --- | --- |
+| 连接方式 | 改为 `DOCKER_HOST=tcp://socket-proxy:2375`，由代理转发 | 执行器只需要 create / start / attach / wait / kill / remove 六个调用，没必要持有 root 等价能力 |
+| 代理实现 | `tecnativa/docker-socket-proxy:0.2.0`（HAProxy + 端点白名单） | 现成、无状态、按 API section 开关；比自写反向代理少一个要审的组件 |
+| 端点解析 | 执行器新增 `parseDockerEndpoint()` / `resolveDockerEndpoint()` | 支持 `tcp://` / `unix://` / `npipe://` / 裸路径，优先级 显式 socket > 显式 host > `DOCKER_HOST` > 平台默认；非法值抛错，**绝不回退到更宽的传输** |
+
+**被否决**：
+
+- 把 `/var/run/docker.sock` 只读挂进服务容器 —— `:ro` 只是挂载选项，socket 的读写权限由
+  inode 权限决定，只读挂载挡不住 `POST /containers/create`。
+- 自写 HTTP 代理 —— 要自己处理 attach 的流式响应、hijack、chunked 编码，收益不如直接复用。
+- 依赖 TLS 客户端证书直连 `dockerd:2376` —— 证书轮换与分发在单机部署里是额外负债；
+  真要强隔离，rootless dockerd 比 TLS 更彻底。
+
+### 实现形状
+
+- `docker/compose.yaml` 新增 `socket-proxy` 服务：
+  ```yaml
+  CONTAINERS: "1"  POST: "1"  DELETE: "1"  PING: "1"  INFO: "1"  VERSION: "1"
+  IMAGES: "0"  NETWORKS: "0"  VOLUMES: "0"  EXEC: "0"  BUILD: "0"
+  SWARM: "0"  SYSTEM: "0"  AUTH: "0"  SECRETS: "0"
+  volumes: /var/run/docker.sock:/var/run/docker.sock:ro
+  ports:   "127.0.0.1:2375:2375"
+  read_only: true, security_opt: [no-new-privileges:true]
+  ```
+  `server` 增加 `SANDBOX_MODE` 与 `DOCKER_HOST` 环境变量，并 `depends_on: socket-proxy`。
+- `packages/adapters/src/docker-executor.ts`：`DockerExecutorOptions.dockerHost`；
+  `config.dockerSocketPath` 换成 `config.dockerEndpoint`（只用于日志/健康检查显示，
+  不含凭据）；构造函数改为 `new Docker(endpoint.options)`。
+- 沙箱镜像**不挂**宿主 socket；`docker/verify-sandbox.mjs` 新增第 7 项探针
+  `no host docker socket`（检查 `/var/run/docker.sock`、`/run/docker.sock` 均不存在，
+  且容器内没有 `DOCKER_HOST`），`docker-executor.integration.test.ts` 同步加同名用例。
+
+### 诚实边界（代理不是银弹）
+
+1. `tecnativa/docker-socket-proxy` 只做 **section 级**开关，不校验 `POST /containers/create`
+   的请求体。能直连代理的进程依旧可以提交带 `HostConfig.Binds`（挂宿主目录）或
+   `Privileged: true` 的容器。因此代理必须只绑 `127.0.0.1` / 内网，且视作“AgentMesh 内部可信组件”，
+   真隔离要靠 rootless dockerd 或外层 userns-remap。
+2. 代理本身是新增的单点：它挂掉时 `isAvailable()` 返回 false，任务按失败处理，不会退回宿主机执行。
+3. `attach`（容器日志流）走 `GET /containers/{id}/logs`，`CONTAINERS=1` 已允许；
+   如果未来把代理收紧到只允许特定路径，需要重新验证这条流式调用。

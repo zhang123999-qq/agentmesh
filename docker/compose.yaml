@@ -1,6 +1,41 @@
 name: agentmesh
 
 services:
+  # Restricted Docker API endpoint for the sandbox executor.
+  #
+  # The raw daemon socket is root-equivalent on the host: anything that can
+  # reach it can start a privileged container and take over the machine. The
+  # proxy exposes only the calls DockerExecutor needs (create / start / attach /
+  # wait / kill / remove / ping / info), refuses exec, mounts, images and
+  # volumes, and binds to loopback so it is not reachable from other hosts.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.2.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      POST: "1"
+      DELETE: "1"
+      PING: "1"
+      INFO: "1"
+      VERSION: "1"
+      IMAGES: "0"
+      NETWORKS: "0"
+      VOLUMES: "0"
+      EXEC: "0"
+      BUILD: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      AUTH: "0"
+      SECRETS: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      # Host-run agents/workers connect via DOCKER_HOST=tcp://127.0.0.1:2375.
+      - "127.0.0.1:2375:2375"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
   server:
     build:
       context: ..
@@ -13,6 +48,12 @@ services:
       DB_PATH: /app/data/agentmesh.db
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost}
+      # local = child_process (demo only); docker = one-shot container per task.
+      SANDBOX_MODE: ${SANDBOX_MODE:-local}
+      # Never point this at the raw socket: the proxy is the only allowed path.
+      DOCKER_HOST: ${DOCKER_HOST:-tcp://socket-proxy:2375}
+    depends_on:
+      - socket-proxy
     secrets:
       - jwt_secret
     volumes:

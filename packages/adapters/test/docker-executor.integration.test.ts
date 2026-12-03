@@ -4,7 +4,7 @@
  * Skipped automatically when no Docker daemon is reachable or the sandbox image
  * is not built, so `npm test` stays green in CI/demo environments:
  *
- *   docker build -t agentmesh/sandbox:latest -f docker/sandbox.Dockerfile docker
+ *   docker build -t agentmesh/sandbox:latest -f docker/sandbox.Dockerfile .
  *
  * These assert the isolation guarantees that mocking cannot prove: no network,
  * read-only root filesystem, non-root UID, PID/memory ceilings and timeout kill.
@@ -133,5 +133,24 @@ describe.skipIf(!ready)('DockerExecutor (real container)', () => {
 
     expect(result.exitCode === 0).toBe(false);
     expect(result.timedOut || result.killed || result.exitCode === 137).toBe(true);
+  });
+
+  it('does not expose the host docker socket', async () => {
+    const dir = await workspace();
+    const script = [
+      'const fs = require("node:fs");',
+      'const sockets = ["/var/run/docker.sock", "/run/docker.sock"].filter((p) => fs.existsSync(p));',
+      'if (sockets.length > 0) { console.log("mounted:" + sockets.join(",")); process.exit(3); }',
+      'if (process.env.DOCKER_HOST) { console.log("DOCKER_HOST=" + process.env.DOCKER_HOST); process.exit(4); }',
+      'console.log("no docker socket, no DOCKER_HOST");',
+    ].join('');
+
+    const result = await executor.execute(dir, 'node', ['-e', script], {
+      allowedCommands: ['node'],
+      timeoutMs: 10_000,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('no docker socket');
   });
 });

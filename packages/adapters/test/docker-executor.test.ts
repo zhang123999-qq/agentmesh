@@ -127,6 +127,8 @@ vi.mock('dockerode', () => ({ default: h.FakeDocker }));
 import {
   DockerExecutor,
   createExecutor,
+  parseDockerEndpoint,
+  resolveDockerEndpoint,
   resolveSandboxMode,
   type DockerExecutorOptions,
 } from '../src/docker-executor.js';
@@ -377,6 +379,58 @@ describe('DockerExecutor', () => {
       if (descriptor === undefined) Reflect.deleteProperty(process, 'getuid');
       else Object.defineProperty(process, 'getuid', descriptor);
     }
+  });
+});
+
+describe('docker endpoint resolution', () => {
+  it('parses tcp endpoints for the socket proxy', () => {
+    const endpoint = parseDockerEndpoint('tcp://socket-proxy:2375');
+    expect(endpoint.display).toBe('tcp://socket-proxy:2375');
+    expect(endpoint.options).toEqual({ host: 'socket-proxy', port: 2375, protocol: 'http' });
+  });
+
+  it('defaults the proxy port to 2375', () => {
+    expect(parseDockerEndpoint('tcp://socket-proxy').options).toEqual({
+      host: 'socket-proxy',
+      port: 2375,
+      protocol: 'http',
+    });
+  });
+
+  it('parses unix, bare path and named pipe endpoints', () => {
+    expect(parseDockerEndpoint('unix:///var/run/docker.sock').options).toEqual({
+      socketPath: '/var/run/docker.sock',
+    });
+    expect(parseDockerEndpoint('/var/run/docker.sock').display).toBe('unix:///var/run/docker.sock');
+    expect(parseDockerEndpoint('npipe:////./pipe/docker_engine').options).toEqual({
+      socketPath: '//./pipe/docker_engine',
+    });
+  });
+
+  it('rejects malformed or unsupported endpoints', () => {
+    expect(() => parseDockerEndpoint('')).toThrow(/must not be empty/);
+    expect(() => parseDockerEndpoint('ssh://docker@host')).toThrow(/Unsupported Docker endpoint/);
+    expect(() => parseDockerEndpoint('unix://var/run/docker.sock')).toThrow(/Invalid unix socket/);
+    expect(() => parseDockerEndpoint('npipe://./pipe/docker_engine')).toThrow(/Invalid named pipe/);
+    expect(() => parseDockerEndpoint('tcp://host:99999')).toThrow(/Invalid Docker endpoint/);
+  });
+
+  it('prefers explicit configuration over DOCKER_HOST', () => {
+    const previous = process.env.DOCKER_HOST;
+    process.env.DOCKER_HOST = 'tcp://from-env:2375';
+    try {
+      expect(resolveDockerEndpoint(undefined, 'tcp://from-option:2376').display).toBe('tcp://from-option:2376');
+      expect(resolveDockerEndpoint(undefined, undefined).display).toBe('tcp://from-env:2375');
+      expect(resolveDockerEndpoint('/tmp/docker.sock').display).toBe('unix:///tmp/docker.sock');
+    } finally {
+      if (previous === undefined) Reflect.deleteProperty(process.env, 'DOCKER_HOST');
+      else process.env.DOCKER_HOST = previous;
+    }
+  });
+
+  it('exposes the resolved endpoint on the executor', () => {
+    const exec = new DockerExecutor({ tmpDir: tmpdir(), dockerHost: 'tcp://socket-proxy:2375' });
+    expect(exec.config.dockerEndpoint).toBe('tcp://socket-proxy:2375');
   });
 });
 
