@@ -10,7 +10,7 @@
 
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -115,11 +115,12 @@ describe('LocalExecutor', () => {
 
     expect(result.killed).toBe(true);
     expect(result.timedOut).toBe(false);
-    // Output is truncated to roughly half the cap plus a marker.
-    expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(1024);
+    // The head of the output survives, and the byte budget is respected.
+    expect(result.stdout.startsWith('x')).toBe(true);
+    expect(Buffer.byteLength(result.stdout, 'utf8')).toBeLessThanOrEqual(256 + 64);
   });
 
-  it('kills and caps buffered stderr instead of buffering it unbounded', async () => {
+  it('marks capped stderr as truncated instead of buffering it unbounded', async () => {
     const executor = new LocalExecutor({
       tmpDir: workDir,
       allowedCommands: [NODE],
@@ -133,11 +134,21 @@ describe('LocalExecutor', () => {
       {},
     );
 
-    // Over-cap output kills the child, and whatever was captured stays bounded
-    // instead of growing to 50 KB in memory.
     expect(result.killed).toBe(true);
-    expect(result.stderr).toContain('Killed by signal');
-    expect(Buffer.byteLength(result.stderr, 'utf8')).toBeLessThan(1024);
+    // Prefix kept, budget respected, and the caller can tell output was cut.
+    expect(result.stderr.startsWith('y')).toBe(true);
+    expect(result.stderr).toContain('[Killed by signal');
+    expect(result.stderr).toContain('[output truncated, exceeded 100 bytes]');
+    expect(Buffer.byteLength(result.stderr, 'utf8')).toBeLessThanOrEqual(100 + 96);
+  });
+
+  it('does not add a truncation marker when output fits the budget', async () => {
+    const executor = new LocalExecutor({ tmpDir: workDir, allowedCommands: [NODE], maxOutputBytes: 1024 });
+
+    const result = await executor.execute(workDir, NODE, ['-e', "console.log('exact')"], {});
+
+    expect(result.stdout).toBe('exact\n');
+    expect(result.stdout).not.toContain('output truncated');
   });
 
   it('surfaces a spawn error instead of throwing', async () => {
@@ -163,6 +174,21 @@ describe('temp task dirs', () => {
     await expect(fs.access(first)).rejects.toThrow();
 
     await cleanupTempDir(second);
+  });
+
+  it('creates the workspace inside the given root and makes it group-writable', async () => {
+    const created = await createTempTaskDir('task-2', workDir);
+
+    // The sandbox container runs as uid 1000 while the worker is another uid,
+    // so the workspace must be writable by everyone (sticky) or artifacts
+    // cannot be written back.
+    expect(dirname(created)).toBe(workDir);
+    if (process.platform !== 'win32') {
+      const mode = (await fs.stat(created)).mode & 0o1777;
+      expect(mode).toBe(0o1777);
+    }
+
+    await cleanupTempDir(created);
   });
 
   it('ignores cleanup failures for paths that are already gone', async () => {

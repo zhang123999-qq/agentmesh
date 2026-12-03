@@ -52,6 +52,15 @@ export interface SandboxJobHandlers {
   readonly onLogLine?: (line: string) => void;
 }
 
+export interface SandboxJobRunOptions {
+  /**
+   * Root under which the per-task workspace is created. Must be the path the
+   * Docker daemon can resolve (inside the worker it is the bind-mounted
+   * workspace root); defaults to `os.tmpdir()`.
+   */
+  readonly baseDir?: string;
+}
+
 /**
  * Producer-side queue contract. Implementations: {@link InMemorySandboxQueue}
  * (same process) and the BullMQ-backed queue in `apps/server`.
@@ -123,8 +132,12 @@ export async function runSandboxJob(
   executor: Executor,
   request: SandboxJobRequest,
   handlers: SandboxJobHandlers = {},
+  options: SandboxJobRunOptions = {},
 ): Promise<SandboxJobResult> {
-  const tmpDir = await createTempTaskDir(request.taskId);
+  // In docker mode the daemon resolves this path on the *host*, so the worker
+  // must materialise the job inside the directory it bind-mounts (`/work`),
+  // never in its own private /tmp.
+  const tmpDir = await createTempTaskDir(request.taskId, options.baseDir);
   try {
     await writeFilesToDir(request.files, tmpDir);
 

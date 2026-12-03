@@ -145,6 +145,7 @@ export class LocalExecutor {
       let stderr = '';
       let timedOut = false;
       let killed = false;
+      let truncated = false;
       let outputBytes = 0;
       
       // Buffers for line-based streaming
@@ -169,18 +170,27 @@ export class LocalExecutor {
         env: { ...process.env, CI: 'true' }, // Ensure non-interactive mode
       });
 
+      // Prefix-append that keeps the buffer inside the byte budget. Once the
+      // budget is gone the child is killed and `truncated` records why, so the
+      // final output can say so instead of silently losing the tail.
       const appendOutput = (buffer: Buffer, target: 'stdout' | 'stderr') => {
-        outputBytes += buffer.length;
-        if (outputBytes > maxOutputBytes) {
+        const remaining = maxOutputBytes - outputBytes;
+        let chunk = buffer;
+        if (buffer.length > remaining) {
+          truncated = true;
+          chunk = buffer.subarray(0, Math.max(remaining, 0));
           if (!killed) {
             killed = true;
             child.kill('SIGKILL');
           }
-          return;
         }
+        if (chunk.length === 0) return;
+        outputBytes += chunk.length;
+
+        const text = chunk.toString();
         if (target === 'stdout') {
-          stdout += buffer.toString();
-          stdoutBuffer += buffer.toString();
+          stdout += text;
+          stdoutBuffer += text;
           // Process complete lines
           const lines = stdoutBuffer.split('\n');
           stdoutBuffer = lines.pop() || ''; // Keep incomplete line in buffer
@@ -190,8 +200,8 @@ export class LocalExecutor {
             }
           }
         } else {
-          stderr += buffer.toString();
-          stderrBuffer += buffer.toString();
+          stderr += text;
+          stderrBuffer += text;
           const lines = stderrBuffer.split('\n');
           stderrBuffer = lines.pop() || '';
           for (const line of lines) {
@@ -200,7 +210,7 @@ export class LocalExecutor {
             }
           }
         }
-        
+
         // Flush log buffer periodically (max 10 lines or 100ms)
         if (logLineBuffer.length >= 10 && !logLineTimer) {
           logLineTimer = setTimeout(() => {
@@ -213,6 +223,13 @@ export class LocalExecutor {
             flushLogBuffer();
           }, 100);
         }
+      };
+
+      // Single place that turns buffered text into the reported output, so the
+      // truncation marker cannot drift between the success and failure paths.
+      const finalize = (text: string, suffix?: string): string => {
+        const body = suffix === undefined ? text : text.length === 0 ? suffix : `${text}\n${suffix}`;
+        return truncated ? `${body}\n... [output truncated, exceeded ${maxOutputBytes} bytes]` : body;
       };
 
       const timeoutId = setTimeout(() => {
@@ -249,24 +266,24 @@ export class LocalExecutor {
         if (timedOut) {
           resolve({
             exitCode: code,
-            stdout: this.#truncate(stdout, maxOutputBytes),
-            stderr: this.#truncate(stderr + '\n[Timed out after ' + timeoutMs + 'ms]', maxOutputBytes),
+            stdout: finalize(stdout),
+            stderr: finalize(stderr, `[Timed out after ${timeoutMs}ms]`),
             timedOut: true,
             killed: true,
           });
         } else if (killed) {
           resolve({
             exitCode: code,
-            stdout: this.#truncate(stdout, maxOutputBytes),
-            stderr: this.#truncate(stderr + (signal ? `\n[Killed by signal: ${signal}]` : ''), maxOutputBytes),
+            stdout: finalize(stdout),
+            stderr: finalize(stderr, signal ? `[Killed by signal: ${signal}]` : undefined),
             timedOut: false,
             killed: true,
           });
         } else {
           resolve({
             exitCode: code,
-            stdout: this.#truncate(stdout, maxOutputBytes),
-            stderr: this.#truncate(stderr, maxOutputBytes),
+            stdout: finalize(stdout),
+            stderr: finalize(stderr),
             timedOut: false,
             killed: false,
           });
@@ -274,23 +291,27 @@ export class LocalExecutor {
       });
     });
   }
-
-  #truncate(text: string, maxBytes: number): string {
-    const bytes = Buffer.byteLength(text, 'utf8');
-    if (bytes <= maxBytes) return text;
-    const truncated = text.slice(0, Math.floor(maxBytes / 2)); // Rough cut
-    return truncated + '\n... [output truncated, exceeded ' + maxBytes + ' bytes]';
-  }
 }
 
 /**
  * Create a unique temporary directory for a task execution.
+ *
+ * The directory is made world-writable with the sticky bit (1777) because the
+ * sandbox container runs as a *different* uid than the worker that creates it:
+ * without this the container can read the generated files but cannot write the
+ * artifacts back. chmod is a no-op on Windows, where the mode is emulated.
  */
 export async function createTempTaskDir(taskId: string, baseDir?: string): Promise<string> {
   const base = baseDir ?? tmpdir();
   const dirName = `agentmesh-${taskId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const dirPath = join(base, dirName);
   await fs.mkdir(dirPath, { recursive: true });
+  try {
+    await fs.chmod(dirPath, 0o1777);
+  } catch (err) {
+    // Never fail the job over a permission hint we cannot apply (e.g. Windows).
+    console.warn(`[Executor] Could not relax permissions on ${dirPath}:`, err);
+  }
   return dirPath;
 }
 

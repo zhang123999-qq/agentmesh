@@ -93,6 +93,21 @@ describe('runSandboxJob', () => {
     expect((error as SandboxJobError).message).toContain('timed out');
     expect((error as SandboxJobError).result.timedOut).toBe(true);
   });
+
+  it('materialises the workspace under baseDir, not the worker private tmp', async () => {
+    // In docker mode the daemon resolves this path on the host, so it must be
+    // the bind-mounted workspace root the worker declares.
+    const baseDir = await mkdtempRoot();
+    let observed = '';
+
+    await runSandboxJob(fakeExecutor({}, async (cwd) => {
+      observed = cwd;
+    }), REQUEST, {}, { baseDir });
+
+    expect(observed.startsWith(baseDir)).toBe(true);
+    // Cleanup still happens, and it only touches the job directory.
+    await expect(stat(baseDir)).resolves.toBeDefined();
+  });
 });
 
 describe('collectWorkspaceFiles', () => {
@@ -127,4 +142,9 @@ async function mkdtempRoot(): Promise<string> {
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   return mkdtemp(join(tmpdir(), 'agentmesh-queue-test-'));
+}
+
+async function stat(target: string): Promise<unknown> {
+  const { stat: statFn } = await import('node:fs/promises');
+  return statFn(target);
 }
