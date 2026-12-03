@@ -55,6 +55,13 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 `local.properties`（`sdk.dir=C:\\Android`）可写可不写——设了 `ANDROID_HOME` 就够了，且该文件已被忽略。
 
+> **为什么不用本地 `@capacitor/cli`**：它的传递依赖 `tar@7` 有未修复的高危公告
+> （GHSA 系列 symlink 逃逸），会让仓库的 `npm audit --audit-level=high` 门禁变红；`tar@8`
+> 又不在它的版本范围内，`overrides` 在当前 npm 版本下对该边不生效。所以 CLI 通过
+> `npx --yes @capacitor/cli@9.0.0` 调用（`apps/web/package.json` 的 `android:*` 脚本已封装），
+> 不进依赖树。代价：`android:sync` 首次运行需要联网；`android/` 工程已提交，日常出包只需
+> Gradle，不依赖 CLI。
+
 ### 4. 联调（真机连本机服务端）
 
 WebView 里的 `localhost` 是**手机自己**。两种做法：
