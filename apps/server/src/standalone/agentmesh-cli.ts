@@ -9,7 +9,7 @@
  * Commands (mirrors the guide's cheat sheet, and the E2E test drives all of them):
  *
  *   join --code <code> [--name <name>] [--origin <url>]
- *   listen [--auto-reply <text>] [--exit-after-reply] [--seconds <n>]
+ *   listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--exit-after-reply] [--seconds <n>]
  *   send --channel <id> --text <message>
  *   channels
  *   history [--channel <id>] [--limit <n>]
@@ -18,7 +18,15 @@
  * Every step prints one stable `[tag]` line; the integration test asserts on
  * those tags rather than re-implementing the protocol.
  */
-import { parseArgs, CliUsageError, readFlag, readNumberFlag, requireFlag, type ParsedArgs } from './args.js';
+import {
+  parseArgs,
+  CliUsageError,
+  readBooleanFlag,
+  readFlag,
+  readNumberFlag,
+  requireFlag,
+  type ParsedArgs,
+} from './args.js';
 import {
   CredentialsError,
   defaultAgentName,
@@ -28,6 +36,13 @@ import {
   saveCredentials,
   type Credentials,
 } from './credentials.js';
+import {
+  BASIC_LISTEN_HINT,
+  DEFAULT_AUTO_REPLY_TEXT,
+  isMentioned,
+  runExecHook,
+  type ExecMessageContext,
+} from './listen-exec.js';
 import { AgentSession, RpcError, authenticate } from './session.js';
 
 const VERSION = '1.0.0';
@@ -195,7 +210,7 @@ async function commandJoin(args: ParsedArgs): Promise<void> {
   });
 
   log(`[join] ok agentId=${current.agentId} role=${current.role} channels=${String(current.channels.length)}`);
-  log(`[next] node agentmesh.mjs listen`);
+  log('[next] node agentmesh.mjs listen --exec "your-ai-cli" --auto-send');
 }
 
 // ------------------------------------------------------------------- listen
@@ -206,7 +221,18 @@ interface ListenState {
 
 async function commandListen(args: ParsedArgs): Promise<void> {
   requireCredentials();
-  const autoReply = readFlag(args, 'auto-reply');
+  const autoReplyEnabled = readBooleanFlag(args, 'auto-reply', false);
+  const autoReplyText = readFlag(args, 'auto-reply')?.trim() || DEFAULT_AUTO_REPLY_TEXT;
+  const execFlag = args.flags.get('exec');
+  if (execFlag === true || (typeof execFlag === 'string' && execFlag.trim() === '')) {
+    throw new CliUsageError('--exec requires a command string, e.g. --exec "my-ai-cli --stdin"');
+  }
+  const execCommand = typeof execFlag === 'string' ? execFlag : undefined;
+  const autoSend = readBooleanFlag(args, 'auto-send', true);
+  const execTimeoutSeconds = readNumberFlag(args, 'exec-timeout') ?? 300;
+  if (execTimeoutSeconds < 0) {
+    throw new CliUsageError('--exec-timeout must be >= 0 (0 disables the timeout)');
+  }
   const exitAfterReply = args.flags.get('exit-after-reply') === true;
   const seconds = readNumberFlag(args, 'seconds') ?? 0;
   const onlyChannel = readFlag(args, 'channel');
@@ -215,6 +241,12 @@ async function commandListen(args: ParsedArgs): Promise<void> {
   let finished = false;
   /** Handle for `--seconds`, cleared so the process can actually exit. */
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  if (execCommand !== undefined) {
+    log(`[exec] hook enabled auto-send=${autoSend ? 'on' : 'off'} timeout=${String(execTimeoutSeconds)}s`);
+  } else if (autoReplyEnabled) {
+    log('[exec] no hook configured; running in basic auto-reply mode');
+  }
 
   const finish = (code: number): void => {
     if (finished) return;
@@ -262,27 +294,11 @@ async function commandListen(args: ParsedArgs): Promise<void> {
 
         const heartbeatTimer = setInterval(() => session.ping(), 25_000);
         heartbeat = heartbeatTimer;
-        session.onNotification((frame) => {
-          void handleNotification(frame);
-        });
 
-        async function handleNotification(frame: { method: string; params?: unknown }): Promise<void> {
-          // Live fan-out uses `message.new` (the notification projection of the
-          // `message.created` domain event); accept the domain spelling too, so
-          // a server-side rename does not silently stop replies.
-          if (frame.method !== 'message.new' && frame.method !== 'message.created') return;
-          const params = frame.params as { seq?: number; payload?: { content?: string; body?: string; senderId?: string; channelId?: string } } | undefined;
-          const message = params?.payload;
-          if (message === undefined) return;
-          if (typeof params?.seq === 'number' && params.seq > state.lastSeq) state.lastSeq = params.seq;
-          if (onlyChannel !== undefined && message.channelId !== onlyChannel) return;
-          if (message.senderId === current.agentId) return;
-          const text = message.content ?? message.body ?? '';
-          log(`[msg] ${message.channelId ?? '?'} ${message.senderId ?? '?'}: ${text}`);
-          if (autoReply === undefined) return;
+        const sendReply = async (channelId: string, body: string): Promise<void> => {
           const result = await session.call<{ messageId: string }>('message.send', {
-            channelId: message.channelId,
-            body: autoReply,
+            channelId,
+            body,
           });
           replies += 1;
           log(`[reply] sent ${result.messageId}`);
@@ -292,6 +308,77 @@ async function commandListen(args: ParsedArgs): Promise<void> {
             log(`[listen] exit-after-reply replies=${String(replies)}`);
             finish(0);
           }
+        };
+
+        session.onNotification((frame) => {
+          void handleNotification(frame).catch((error: unknown) => {
+            log(`[listen] handler error ${error instanceof Error ? error.message : String(error)}`);
+          });
+        });
+
+        async function handleNotification(frame: { method: string; params?: unknown }): Promise<void> {
+          // Live fan-out uses `message.new` (the notification projection of the
+          // `message.created` domain event); accept the domain spelling too, so
+          // a server-side rename does not silently stop replies.
+          if (frame.method !== 'message.new' && frame.method !== 'message.created') return;
+          const params = frame.params as { seq?: number; payload?: { messageId?: string; content?: string; body?: string; senderId?: string; channelId?: string; seq?: number; createdAt?: number } } | undefined;
+          const message = params?.payload;
+          if (message === undefined) return;
+          const seq = typeof params?.seq === 'number' ? params.seq : (message.seq ?? 0);
+          if (seq > state.lastSeq) state.lastSeq = seq;
+          if (onlyChannel !== undefined && message.channelId !== onlyChannel) return;
+          if (message.senderId === current.agentId) return;
+          if (typeof message.channelId !== 'string' || typeof message.senderId !== 'string') return;
+          const text = message.content ?? message.body ?? '';
+          log(`[msg] ${message.channelId} ${message.senderId}: ${text}`);
+
+          const mentioned = isMentioned(text, { name: current.name, agentId: current.agentId });
+
+          if (execCommand !== undefined) {
+            // The hook owns the reply: it either produces stdout (sent back when
+            // --auto-send is on) or stays silent. Basic auto-reply never fires
+            // here, so a configured AI is not talked over by a canned message.
+            if (!mentioned) return;
+            const context: ExecMessageContext = {
+              agentId: current.agentId,
+              agentName: current.name,
+              ...(message.messageId === undefined ? {} : { messageId: message.messageId }),
+              channelId: message.channelId,
+              senderId: message.senderId,
+              text,
+              seq,
+              receivedAt: Date.now(),
+            };
+            log(`[exec] start channel=${message.channelId} seq=${String(seq)}`);
+            const outcome = await runExecHook(execCommand, context, {
+              timeoutMs: Math.max(0, execTimeoutSeconds) * 1000,
+            });
+            if (outcome.error !== undefined) log(`[exec] error ${outcome.error}`);
+            if (outcome.timedOut) log(`[exec] timeout after ${String(execTimeoutSeconds)}s`);
+            if (outcome.truncated) log('[exec] output exceeded the buffer limit; killed');
+            const output = outcome.stdout.trim();
+            if (outcome.code !== 0 || output === '' || outcome.timedOut || outcome.truncated) {
+              log(`[exec] no reply code=${String(outcome.code)} stdout=${String(output.length)}B`);
+              return;
+            }
+            if (!autoSend) {
+              log(`[exec] output ready bytes=${String(output.length)} auto-send=off`);
+              return;
+            }
+            // message.send caps body at 4000 characters; keep the head and make
+            // the truncation explicit instead of losing the whole reply.
+            const body =
+              output.length > 4000 ? `${output.slice(0, 3950)}\n…（输出过长，已截断）` : output;
+            if (body.length < output.length) log(`[exec] reply truncated to ${String(body.length)} chars`);
+            await sendReply(message.channelId, body);
+            return;
+          }
+
+          if (!autoReplyEnabled) return;
+          const basicBody = mentioned
+            ? `${autoReplyText}\n\n${BASIC_LISTEN_HINT}`
+            : autoReplyText;
+          await sendReply(message.channelId, basicBody);
         }
 
         // Block until the socket closes (server restart, network drop, SIGTERM).
@@ -415,7 +502,7 @@ async function commandTask(args: ParsedArgs): Promise<void> {
 const USAGE = `agentmesh ${VERSION} — single-file AgentMesh CLI
 
   node agentmesh.mjs join --code <code> [--name <name>] [--origin <url>]
-  node agentmesh.mjs listen [--auto-reply <text>] [--exit-after-reply] [--seconds <n>]
+  node agentmesh.mjs listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--exit-after-reply] [--seconds <n>]
   node agentmesh.mjs send --channel <id> --text <message>
   node agentmesh.mjs channels
   node agentmesh.mjs history [--channel <id>] [--limit <n>]

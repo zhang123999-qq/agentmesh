@@ -81,3 +81,17 @@ export function readNumberFlag(args: ParsedArgs, name: string): number | undefin
   if (!Number.isFinite(value)) throw new CliUsageError(`--${name} must be a number, got "${raw}"`);
   return value;
 }
+
+/**
+ * Boolean flags accept all the spellings a shell user is likely to try:
+ * `--flag` (true), `--no-flag` (false), `--flag=false`, `--flag=0`, `--flag=off`.
+ * The default applies only when the flag is absent entirely.
+ */
+export function readBooleanFlag(args: ParsedArgs, name: string, defaultValue: boolean): boolean {
+  const raw = args.flags.get(name);
+  if (raw === undefined) return defaultValue;
+  if (typeof raw === 'boolean') return raw;
+  const normalized = raw.trim().toLowerCase();
+  if (['false', '0', 'no', 'off', ''].includes(normalized)) return false;
+  return true;
+}

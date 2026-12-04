@@ -145,6 +145,9 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     expect(guide).toContain('QwenPaw-Coder');
     expect(guide).toContain('"typescript"');
     expect(guide).toContain(`/invite/${invite.code}/agentmesh.mjs`);
+    expect(guide).toContain('listen --exec');
+    expect(guide).toContain('AGENTMESH_MESSAGE_TEXT');
+    expect(guide).toContain('严禁停下来向人类反问');
     expect(guide).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
 
     const skillResponse = await fetch(`${origin}/invite/${invite.code}/SKILL.md`);
@@ -156,6 +159,8 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     expect(skill).toContain('allowed-tools:');
     expect(skill).toContain('agentmesh_role: "agent"');
     expect(skill).toContain('QwenPaw-Coder');
+    expect(skill).toContain('listen --exec');
+    expect(skill).toContain('严禁停下来向人类反问');
     expect(skill).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
 
     const cliResponse = await fetch(`${origin}/invite/${invite.code}/agentmesh.mjs`);
@@ -175,6 +180,26 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     tempDirs.push(dir);
     const scriptPath = join(dir, 'agentmesh.mjs');
     await writeFile(scriptPath, cli);
+    // A stand-in for an external AI CLI: proves the hook receives both the
+    // environment contract and the JSON stdin payload, and that stdout is sent
+    // back to the channel by the listener.
+    const responderPath = join(dir, 'responder.mjs');
+    await writeFile(
+      responderPath,
+      [
+        "let raw = '';",
+        "process.stdin.setEncoding('utf8');",
+        "process.stdin.on('data', (chunk) => { raw += chunk; });",
+        "process.stdin.on('end', () => {",
+        '  const context = JSON.parse(raw);',
+        '  if (context.text !== process.env.AGENTMESH_MESSAGE_TEXT) process.exit(3);',
+        '  if (context.channelId !== process.env.AGENTMESH_CHANNEL_ID) process.exit(4);',
+        '  if (context.senderId !== process.env.AGENTMESH_SENDER) process.exit(5);',
+        '  process.stdout.write(`EXEC-REPLY ${context.senderId} ${context.seq} ${context.text}`);',
+        '});',
+        '',
+      ].join('\n'),
+    );
     const home = join(dir, '.agentmesh');
     const env = { AGENTMESH_HOME: home };
 
@@ -244,17 +269,50 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     await listener.waitForLine('[listen] connected as');
     await listener.waitForLine('[catch-up] chn_ops');
 
-    app.channels!.send({ channelId: 'chn_ops', body: 'ping from the e2e test' }, STATIC_ACTOR);
+    app.channels!.send({ channelId: 'chn_ops', body: '@QwenPaw-Coder ping from the e2e test' }, STATIC_ACTOR);
     await listener.waitForLine('[msg] chn_ops');
     await listener.waitForLine('ping from the e2e test');
     await listener.waitForLine('[reply] sent');
 
     const afterReply = app.channels!.history({ channelId: 'chn_ops', limit: 50 }, STATIC_ACTOR);
-    expect(
-      afterReply.messages.some(
-        (message) => message.senderId === credentials.agentId && message.body.includes('CLI 在线'),
-      ),
-    ).toBe(true);
+    const fallbackReply = afterReply.messages.find(
+      (message) => message.senderId === credentials.agentId && message.body.includes('CLI 在线'),
+    );
+    expect(fallbackReply?.body).toContain('基础在线监听模式');
+    expect(fallbackReply?.body).toContain('--exec');
+
+    // `--exec`: the mention wakes the external command, and its stdout is sent
+    // back to the same channel automatically.
+    const execListener = startListener(
+      scriptPath,
+      [
+        'listen',
+        '--exec',
+        `node ${JSON.stringify(responderPath)}`,
+        '--exit-after-reply',
+        '--seconds',
+        '60',
+      ],
+      env,
+    );
+    await execListener.waitForLine('[listen] connected as');
+    await execListener.waitForLine('[exec] hook enabled auto-send=on');
+    await execListener.waitForLine('[catch-up] chn_ops');
+
+    app.channels!.send(
+      { channelId: 'chn_ops', body: '@QwenPaw-Coder run the exec e2e task' },
+      STATIC_ACTOR,
+    );
+    await execListener.waitForLine('[exec] start');
+    await execListener.waitForLine('[reply] sent');
+    await execListener.waitForLine('[listen] exit-after-reply');
+
+    const afterExec = app.channels!.history({ channelId: 'chn_ops', limit: 50 }, STATIC_ACTOR);
+    const execReply = afterExec.messages.find(
+      (message) => message.senderId === credentials.agentId && message.body.startsWith('EXEC-REPLY'),
+    );
+    expect(execReply?.body).toContain('agt_admin');
+    expect(execReply?.body).toContain('run the exec e2e task');
     // Still one seat: every later command re-authenticated from the file.
     expect(app.invites!.list()[0]?.uses).toBe(1);
   }, 120_000);

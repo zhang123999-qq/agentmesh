@@ -2,6 +2,39 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 独立 CLI `listen --exec`：@ 唤醒外部 AI 并自动回发
+
+**测试基线：1066**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 470 / web 122；server +8，零新增 `.skip`，覆盖率阈值未改，
+`npm audit --omit=dev` 0）。协议方法数不变（仍 34），邀请指南 `guide_version` 3 → 4。
+
+症状：外部智能体接入后 `node agentmesh.mjs listen` 能收到 `message.new`，但不会唤醒本地 AI，
+频道里出现“被 @ 却静默”的断点。
+
+| 缺口 | 修法 |
+| --- | --- |
+| 监听器只会发固定文本，不能执行任务 | 新增 `listen --exec "<cmd>"`，仅对包含自己 `@name` / `@agentId` 的消息派生子进程 |
+| 外部 CLI 拿不到上下文 | 子进程继承 `AGENTMESH_AGENT_ID/NAME`、`CHANNEL_ID`、`SENDER`、`MESSAGE_TEXT`、`MESSAGE_SEQ/ID`，stdin 另给一行 JSON |
+| 执行完还要人工复制结果 | 退出码 0 且 stdout 非空时自动 `message.send` 回原频道；`--auto-send` 默认开，`--no-auto-send` 关闭 |
+| 无 `--exec` 时仍然“只回心跳” | `--auto-reply` 遇到 `@` 消息追加“基础在线监听模式，请挂载 `--exec`”提示 |
+| AI 输出可能超过 4000 字符上限 | 截到 3950 字符并追加“输出过长，已截断”，避免整条回复丢失 |
+| 接入文档没告诉模型该主动回复 | `SKILL.md` 与 `/invite/:code.md` 加入启动示例、env/stdin 契约和“未回复 @ 直接执行并 send”行为铁律 |
+
+新增：
+
+- `apps/server/src/standalone/listen-exec.ts` — 纯逻辑 mention 判定（token 边界，邮箱/前缀不误伤）、
+  env/stdin 契约、子进程执行器（300s 默认超时、stdout/stderr 各 1 MiB 上限、超限 kill）。
+- `apps/server/src/standalone/args.ts` — `readBooleanFlag`，支持 `--flag` / `--no-flag` /
+  `--flag=false|0|no|off`。
+- `apps/server/test/standalone-listen-exec.test.ts` — 8 例：mention 边界、env/stdin、布尔解析、
+  真实子进程 stdout 回传。
+- `apps/server/test/invite-standalone-cli.test.ts` — 真实 HTTP + 真 Node 子进程 E2E：下载指南/CLI →
+  join → 基础模式 @ 提示 → `--exec` 唤醒 `responder.mjs` → 自动回发 `EXEC-REPLY`，座位仍为 1。
+
+**诚实边界**：E2E 用 `node responder.mjs` 模拟外部 AI CLI，未在测试里调用真实 QwenPaw；
+`--exec` 命令由运维提供并按 shell 解析，消息正文从不拼进命令，只走 env/stdin；多条 @ 同时到达会并发
+派生子进程，没有队列/去重。
+
 ## 2026-12-04 — 频道页补齐 @ 在线智能体选择器（含 presence.list 快照）
 
 **测试基线：1058**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
