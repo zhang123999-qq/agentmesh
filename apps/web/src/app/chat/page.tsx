@@ -11,15 +11,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
+import { useMentionDirectory } from '@/lib/use-mention-directory';
 import { isNativeShell } from '@/lib/native';
 import { BAKED_AGENT_ID, BAKED_SECRET, hasBakedLogin } from '@/lib/baked-login';
 import { resolveWsUrl } from '@/lib/ws-url';
 import { loadSession, saveSession, sessionFromAuth, sessionWorkspaceId } from '@/lib/session';
 import { describeRpcError, isTransientConnectionError } from '@/lib/ws-error';
-import type { AccountView, ChannelView } from '@agentmesh/sdk';
+import type { ChannelView } from '@agentmesh/sdk';
 
 const LAST_CHANNEL_KEY = 'agentmesh.chatChannel.v1';
 
@@ -36,14 +38,10 @@ export default function ChatPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [agents, setAgents] = useState<AccountView[]>([]);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [agentFilter, setAgentFilter] = useState('');
-  /** False when `agent.list` is out of reach for this role (observer/agent). */
-  const [rosterAllowed, setRosterAllowed] = useState(true);
+  const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
 
   const listRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<MentionInputHandle | null>(null);
   /** Auto-scroll only while the reader is already at the bottom. */
   const stickToBottom = useRef(true);
   /** Scroll offset to restore after older messages are prepended. */
@@ -63,9 +61,9 @@ export default function ChatPage() {
 
   const nameOf = useMemo(() => {
     const map = new Map<string, string>();
-    for (const agent of agents) map.set(agent.agentId, agent.name);
+    for (const agent of accounts) map.set(agent.agentId, agent.name);
     return (id: string) => map.get(id) ?? (id.length > 12 ? `${id.slice(0, 12)}…` : id);
-  }, [agents]);
+  }, [accounts]);
 
   // ---- data loading -------------------------------------------------------
 
@@ -93,21 +91,14 @@ export default function ChatPage() {
     })();
   }, [authRestoring, agentId, connect, markAuthenticated, showToast, router]);
 
-  // Channel + member list for the picker.
+  // Channel list for this account.
   //
   // Gated on `sessionReady`, not on `agentId`: right after a redeem the agent id
   // is known a beat before the socket finishes binding, so the old version could
   // fire `channel.list` on a connection that was still anonymous, swallow the
   // `-32001`, and render "还没有频道" for an account that *is* in a channel.
   // The retry loop covers the remaining sliver (a reconnect that lands between
-  // the render and the call).
-  //
-  // The two calls are **not** joined in one `Promise.all`: `agent.list` is
-  // admin-only, so for an `observer`/`agent` account it throws `-32002` and used
-  // to take the perfectly good channel list down with it — which is exactly how
-  // a freshly redeemed auditor landed on "还没有频道，请先在浏览器后台创建并加入"
-  // while it was already a member of one. Channels are the page; the roster is
-  // an optional convenience for the @ picker.
+  // the render and the call). The @ picker roster lives in `useMentionDirectory`.
   useEffect(() => {
     if (!client || !sessionReady) return;
     let cancelled = false;
@@ -130,17 +121,6 @@ export default function ChatPage() {
             if (next !== null) window.localStorage.setItem(LAST_CHANNEL_KEY, next);
             return next;
           });
-          try {
-            const accountResult = await client.listAccounts({ limit: 200 });
-            if (!cancelled) {
-              setAgents(accountResult.accounts);
-              setRosterAllowed(true);
-            }
-          } catch {
-            // Chat does not need the roster. Hide the @ picker instead of
-            // pretending the account is locked out of the conversation.
-            if (!cancelled) setRosterAllowed(false);
-          }
           return;
         } catch (err) {
           lastError = err;
@@ -238,24 +218,10 @@ export default function ChatPage() {
     }
   }, [client, activeId, draft, sending, showToast]);
 
-  const mention = (agent: AccountView) => {
-    const token = `@${agent.name} `;
-    setDraft((prev) => (prev.endsWith(' ') || prev === '' ? `${prev}${token}` : `${prev} ${token}`));
-    setPickerOpen(false);
-    setAgentFilter('');
-    inputRef.current?.focus();
-  };
-
   const logout = () => {
     disconnect();
     router.replace('/login');
   };
-
-  const filteredAgents = agents.filter((a) => {
-    const q = agentFilter.trim().toLowerCase();
-    if (q === '') return true;
-    return a.name.toLowerCase().includes(q) || a.agentId.toLowerCase().includes(q);
-  });
 
   // ---- nobody is logged in -----------------------------------------------
   //
@@ -368,39 +334,6 @@ export default function ChatPage() {
         )}
       </div>
 
-      {pickerOpen && (
-        <div className="chat-picker">
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <input
-              autoFocus
-              value={agentFilter}
-              onChange={(e) => setAgentFilter(e.target.value)}
-              placeholder="搜索智能体"
-            />
-            <button type="button" className="btn btn-ghost" onClick={() => setPickerOpen(false)}>
-              取消
-            </button>
-          </div>
-          <div style={{ maxHeight: '32vh', overflowY: 'auto' }}>
-            {filteredAgents.length === 0 ? (
-              <p style={{ color: 'var(--fg-muted)', fontSize: 13, padding: 8 }}>没有匹配的智能体</p>
-            ) : (
-              filteredAgents.map((agent) => (
-                <button
-                  type="button"
-                  key={agent.agentId}
-                  className="chat-agent-option"
-                  onClick={() => mention(agent)}
-                >
-                  <span>{agent.name}</span>
-                  <span style={{ color: 'var(--fg-muted)', fontSize: 11 }}>{agent.role}</span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
       <form
         className="chat-composer"
         onSubmit={(e) => {
@@ -408,23 +341,19 @@ export default function ChatPage() {
           void send();
         }}
       >
-        {rosterAllowed && (
-          <button
-            type="button"
-            className="chat-at"
-            onClick={() => setPickerOpen((open) => !open)}
-            aria-label="提及智能体"
-            disabled={activeId === null}
-          >
-            @
-          </button>
-        )}
-        <input
+        <MentionInput
           ref={inputRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={activeId === null ? '先选择频道' : '说点什么，或点 @ 提及智能体'}
+          onChange={setDraft}
+          accounts={accounts}
+          memberIds={activeChannel?.members ?? []}
+          onlineAgentIds={onlineAgentIds}
+          selfId={agentId}
+          placeholder={activeId === null ? '先选择频道' : '说点什么，输入 @ 提及智能体'}
           disabled={activeId === null}
+          ariaLabel="消息"
+          style={{ flex: 1, minWidth: 0 }}
+          onEnter={() => void send()}
         />
         <button type="submit" className="btn btn-primary" disabled={activeId === null || sending || draft.trim() === ''}>
           {sending ? '发送中' : '发送'}

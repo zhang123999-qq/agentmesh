@@ -37,6 +37,9 @@ export const METHODS = {
     send: 'message.send',
     history: 'message.history',
   },
+  presence: {
+    list: 'presence.list',
+  },
   task: {
     publish: 'task.publish',
     list: 'task.list',
@@ -81,6 +84,7 @@ export const METHOD_NAMES = [
   METHODS.channel.list,
   METHODS.message.send,
   METHODS.message.history,
+  METHODS.presence.list,
   METHODS.task.publish,
   METHODS.task.list,
   METHODS.task.get,

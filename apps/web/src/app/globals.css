@@ -259,23 +259,92 @@ label {
   align-self: flex-end;
 }
 
-.chat-picker {
-  flex-shrink: 0;
-  padding: 10px 14px;
-  background: var(--bg-elevated);
-  border-top: 1px solid var(--border);
+/* ---- @ mention picker (shared by /chat and /dashboard/channels) ---- */
+
+.mention-field {
+  position: relative;
 }
 
-.chat-agent-option {
+.mention-popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.mention-popover-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.mention-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   width: 100%;
-  padding: 10px 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
   color: var(--fg);
-  font-size: 14px;
-  border-bottom: 1px solid var(--border);
+  font-size: 13px;
   text-align: left;
+}
+
+.mention-option:hover,
+.mention-option.is-active {
+  background: rgba(79, 209, 197, 0.12);
+}
+
+.mention-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--fg-muted);
+  opacity: 0.5;
+}
+
+.mention-dot.is-online {
+  background: #3fb950;
+  opacity: 1;
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.18);
+}
+
+.mention-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mention-role {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.mention-skill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(79, 209, 197, 0.12);
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.mention-member {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--fg-muted);
 }
 
 .chat-composer {
@@ -287,22 +356,6 @@ label {
   background: var(--bg-elevated);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
-}
-
-.chat-at {
-  flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--accent);
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.chat-at:disabled {
-  opacity: 0.4;
 }
 
 /* ---- 应用外壳：桌面是左侧栏，窄屏（手机 / APK）折成顶部工具条 ---- */

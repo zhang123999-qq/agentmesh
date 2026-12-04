@@ -773,6 +773,8 @@ describe('HTTP transport wiring', () => {
       METHODS.invite.revoke,
       METHODS.message.history,
       METHODS.message.send,
+      // Presence snapshot for the @ mention picker (needs a live gateway).
+      METHODS.presence.list,
       // US-020 system module (registers when store is wired).
       METHODS.system.subscribe,
       // US-008 / US-009 register the task lifecycle methods alongside them.

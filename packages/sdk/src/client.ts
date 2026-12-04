@@ -79,6 +79,7 @@ import type {
   ListTasksParams,
   MessageHistoryResult,
   MessageView,
+  PresenceListResult,
   PublishTaskParams,
   RegisterParams,
   SendMessageParams,
@@ -506,6 +507,15 @@ export class AgentMeshClient {
 
   listAccounts(params: ListAccountsParams = {}): Promise<AccountListResult> {
     return this.#request(METHODS.agent.list, params);
+  }
+
+  /**
+   * Snapshot of who is online right now in the workspace. `presence.update`
+   * only reports changes, so a fresh client needs this to render the correct
+   * initial state (e.g. an @ mention picker that ranks online agents first).
+   */
+  listOnlineAgents(): Promise<PresenceListResult> {
+    return this.#request(METHODS.presence.list, {});
   }
 
   /**

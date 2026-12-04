@@ -19,7 +19,7 @@
  */
 
 import { EventStore } from '@agentmesh/core';
-import { JsonRpcErrorCode, PROTOCOL_VERSION, ProtocolError } from '@agentmesh/protocol';
+import { JsonRpcErrorCode, METHODS, PROTOCOL_VERSION, ProtocolError } from '@agentmesh/protocol';
 import { type AgentMeshDatabase, type Repositories } from '@agentmesh/store';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
@@ -405,6 +405,23 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
       ...options.ws,
     });
     app.decorate('ws', gateway);
+    // Presence snapshot: the broadcast `presence.update` frames only describe
+    // changes that happen after a socket connects, so a freshly loaded page has
+    // no way to learn who was already online. This read-only RPC closes that
+    // gap for the `@` mention picker (and any future roster UI).
+    registry.registerHandler(
+      METHODS.presence.list,
+      (ctx) => {
+        if (ctx.agentId === undefined) {
+          throw new ProtocolError(
+            JsonRpcErrorCode.Unauthorized,
+            'presence.list requires an authenticated session',
+          );
+        }
+        return { agentIds: gateway.onlineAgents(ctx.workspaceId) };
+      },
+      { description: 'List agents with at least one live socket in the workspace' },
+    );
     // Revocation kills live sessions: when a token is revoked, terminate
     // every socket authenticated with it (4401 token_revoked) instead of
     // leaving the session usable until the token expires.

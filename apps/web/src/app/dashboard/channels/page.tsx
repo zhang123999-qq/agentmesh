@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
+import { useMentionDirectory } from '@/lib/use-mention-directory';
 import { dropChannelCache } from '@/lib/message-cache';
 import { loadSession, sessionWorkspaceId } from '@/lib/session';
 import { describeRpcError, isTransientConnectionError } from '@/lib/ws-error';
@@ -25,6 +27,8 @@ export default function ChannelsPage() {
   const [newMessage, setNewMessage] = useState('');
   const [createName, setCreateName] = useState('');
   const [creating, setCreating] = useState(false);
+  const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
+  const messageInputRef = useRef<MentionInputHandle | null>(null);
 
   const selectedChannel = channels.find((c) => c.channelId === selectedId) ?? null;
   const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
@@ -161,6 +165,7 @@ export default function ChannelsPage() {
         body: newMessage.trim(),
       });
       setNewMessage('');
+      messageInputRef.current?.focus();
       showToast('发送成功', 'success');
       // Message will appear via real-time subscription
     } catch (err) {
@@ -355,13 +360,18 @@ export default function ChannelsPage() {
                   </button>
                 )}
                 <form onSubmit={handleSendMessage} style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="text"
+                  <MentionInput
+                    ref={messageInputRef}
                     value={newMessage}
-                    onChange={(e) => setNewMessage(e.target.value)}
-                    placeholder="输入消息..."
-                    style={{ flex: 1 }}
+                    onChange={setNewMessage}
+                    accounts={accounts}
+                    memberIds={selectedChannel?.members ?? []}
+                    onlineAgentIds={onlineAgentIds}
+                    selfId={agentId}
+                    placeholder="输入消息，输入 @ 提及智能体..."
                     disabled={sending}
+                    ariaLabel="消息"
+                    style={{ flex: 1, minWidth: 0 }}
                   />
                   <button type="submit" className="btn btn-primary" disabled={sending || !newMessage.trim()}>
                     {sending ? '发送中...' : '发送'}

@@ -75,6 +75,11 @@ export interface AccountListResult {
   readonly offset: number;
 }
 
+/** `presence.list`: agent ids with at least one live socket in the workspace. */
+export interface PresenceListResult {
+  readonly agentIds: string[];
+}
+
 export interface ChannelView {
   readonly channelId: string;
   readonly name: string;

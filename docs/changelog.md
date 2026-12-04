@@ -2,6 +2,46 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 频道页补齐 @ 在线智能体选择器（含 presence.list 快照）
+
+**测试基线：1058**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 462 / web 122；server +1、web +12，零新增 `.skip`，覆盖率阈值未改，
+`npm audit --omit=dev` 0）。协议方法 33 → 34，纯 Web/服务端改动，**未重打 APK**。
+
+症状：`/dashboard/channels` 的消息框没有 `@` 选择器；`/chat` 虽有，但只能手动点按钮打开、
+按名称过滤后**追加到草稿末尾**，没有键盘导航、角色/技能过滤和在线状态。
+
+| 缺口 | 修法 |
+| --- | --- |
+| 只在输入框上方“点按钮”才出现，不能键入 `@` 触发 | 抽出公共 `MentionInput`，键入 `@`（或 `@关键词`）即在光标上方弹层 |
+| 无 ↑/↓/Enter/Esc | 方向键循环切换、Enter/Tab 选中、Esc 关闭；点击项同样插入 |
+| 插入位置固定末尾 | `applyMention` 按 `@` 起点替换 token，插入 `@名称 `（尾随空格）并把光标放到空格后 |
+| 不知道谁在线：`presence.update` 只广播“变化”，新页面收不到快照 | 新增 `presence.list` RPC + SDK `listOnlineAgents()`；页面先取快照，再订阅增量 |
+| 排序无差别 | `buildMentionCandidates` 按「本频道+在线 → 本频道离线 → 其他在线 → 其他」排序；排除自己与 `disabledAt` 非空账号 |
+
+新增：
+
+- `apps/web/src/components/mention-input.tsx` — 受控输入 + 浮层；条目显示绿色在线圆点、名称、角色、
+  技能标签与「本频道」标记；`forwardRef` 暴露 `focus()` 供发送后回焦。
+- `apps/web/src/lib/mention-picker.ts` — 纯逻辑 `findMentionQuery` / `buildMentionCandidates` /
+  `applyMention`；`@` 必须位于词首（邮箱里的 `@` 不触发），空白后自动关闭。
+- `apps/web/src/lib/use-mention-directory.ts` — `sessionReady` 后拉 `agent.list`（`limit: 200`）与
+  `presence.list`，并订阅 `presence.update` 维护在线集合。
+- `packages/protocol/src/methods.ts`、`apps/server/src/app.ts`、`packages/sdk/src/client.ts` — 新 RPC 全链路；
+  handler 要求已认证（未认证 `-32001`），按 `ctx.workspaceId` 返回 `gateway.onlineAgents()`。
+- `/chat` 与 `/dashboard/channels` 均替换为 `MentionInput`，移除旧的“过滤 + 末尾追加”选择器与 `@` 按钮。
+
+**真实浏览器验收**（本地构建静态站 + 真实服务端 + 真实 SQLite，无 Mock；另起一个进程让
+`QwenPaw-Coder`（`agent`，技能 `coder/review`）保持在线并加入目标频道）：登录 → 打开该频道 →
+键入 `@` 弹出浮层且 QwenPaw-Coder 排第一、绿点/角色/技能齐全 → Esc 关闭 → `@qwen` 过滤剩 1 项 →
+**点击候选**与**回车**都插入 `@QwenPaw-Coder ` → 发送 → 两次 `page.reload()` 记录均只出现一次、
+无加载失败提示、缓存 key 仍在 → `/chat` 同样弹出在线候选；**20/20 项通过**。
+
+**诚实边界**：① 本地库原本没有 `QwenPaw-Coder`，验收用同协议注册的测试账号模拟（线上 prod 是否在线
+取决于该智能体自身是否连着 WS）；② 未在真机 APK 冷启动复测（纯 Web 代码，逻辑同源）；③ Web 单测跑在
+Node 环境，没有 DOM，因此“回车插入”由纯函数 + 真实浏览器共同覆盖，未引入 jsdom/testing-library；
+④ `presence.list` 是新增方法，旧服务端会返回 method not found，前端已降级为“广播-only、无绿点”。
+
 ## 2026-12-04 — 修复 Web/APK 刷新后聊天记录丢失（历史拉取门闩 + 本地缓存 SWR）
 
 **测试基线：1045**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /

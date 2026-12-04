@@ -491,6 +491,28 @@ describe('ws presence', () => {
 
     await first.client.close();
   });
+
+  it('presence.list snapshots live sockets instead of relying on past broadcasts', async () => {
+    const harness = await startHarness();
+    const first = await registerAgent(harness, 'presence-snapshot-a');
+    const second = await registerAgent(harness, 'presence-snapshot-b');
+
+    const snapshot = await first.client.request(METHODS.presence.list, {}, 'snapshot-1');
+    expect(snapshot.error).toBeUndefined();
+    expect((snapshot.result as { agentIds: string[] }).agentIds).toEqual(
+      expect.arrayContaining([first.agentId, second.agentId]),
+    );
+
+    await second.client.close();
+    await delay(120);
+
+    const afterClose = await first.client.request(METHODS.presence.list, {}, 'snapshot-2');
+    expect(afterClose.error).toBeUndefined();
+    expect((afterClose.result as { agentIds: string[] }).agentIds).not.toContain(second.agentId);
+    expect((afterClose.result as { agentIds: string[] }).agentIds).toContain(first.agentId);
+
+    await first.client.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
