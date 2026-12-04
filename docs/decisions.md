@@ -1734,3 +1734,46 @@ Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.un
    在客户端读取，行为不变但不再有 SSR 兜底。
 3. 断网只有壳层可打开，数据仍依赖 `wss://`；离线缓存（IndexedDB）未做。
 4. 没有推送通道：应用被系统挂起后收不到新任务，需要 FCM + 服务端推送另立故事。
+
+## 长连接无感续期：refresh token 轮换（2026-12-04，v13）
+
+**决策**：在 `agent.authenticate` 的响应里追加 `refreshToken`（32 字节 CSPRNG，base64url
+43 字符），客户端在 JWT 到期前 5 分钟或重连遇 `-32001` 时调 `agent.refresh` **静默换新**；
+服务端在 `withTransaction()` 内**原子轮换**，旧令牌立即作废。
+
+被否决的方案：
+
+| 方案 | 否决原因 |
+| --- | --- |
+| 加长 JWT 有效期（如 30 天） | 令牌一泄露就是长期可用的万能钥匙，与"可撤销"直接冲突 |
+| 客户端存 secret 重新 `authenticate` | 违反 `session.ts` 既有的"**永不存储 secret**"底线 |
+| 让客户端无感地反复重登（隐式） | 必须持有 secret 才能重登，等于回到上一条 |
+| refresh token 可重复使用 | 无法检测重放；一次性 + 轮换是最小可用的重放防护 |
+
+**设计要点**：
+
+1. **库里只存 SHA-256**（`refresh_tokens.token_hash` 主键），与账号 secret 同一套存储强度推理：
+   32 字节高熵输入，不需要 salt / KDF。
+2. **一次性 + 原子轮换**：`rotate()` 写 `rotated_at` 并插入新行在同一事务内；并发使用旧码的
+   第二方会拿到 `-32001 refresh_invalid`（顺带是一个重放信号）。
+3. **四层联锁**：未轮换、未吊销、未过期、账号与工作区均未停用；任一层不满足即 `-32001`，
+   不区分原因，避免探测。
+4. **联锁吊销**：`agent.disable` 与 `agent.revokeToken` 成功路径都吊销该账号全部活跃行——
+   否则"停用/撤销"会被一次刷新悄悄绕过。
+5. **有效期**：默认 30 天（`REFRESH_TOKEN_TTL_SECONDS`，上限 365 天），独立于
+   `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 1 小时）。
+6. **客户端存放**：`refreshToken` 与 JWT 同级放 `localStorage`，secret 依旧不落盘；
+   `loadSession()` 在 JWT 过期但 refresh 可用时**保留会话**进入待续期态，只有 refresh 也废了
+   才回登录页。
+
+**时间戳口径（踩过的坑，写死在这里）**：`expires_at` 存 **epoch 秒**（对齐 JWT `exp`），
+`created_at` / `rotated_at` / `revoked_at` 存**毫秒**。混用会让首次 refresh 立即判定过期、
+`pruneExpired` 误删全部行；DAO 内部统一用 `toSeconds()` 换算。
+
+**诚实边界**：
+
+1. `appStateChange` 的续期分支需要真实服务端 + 短 TTL 才能在真机肉眼观察，当前由测试覆盖
+   （`auth-refresh` 6 / `refresh-tokens` 6 / SDK e2e 1 / `session` 13），未做真机长跑。
+2. 无"按设备/会话"维度的刷新令牌管理（一个账号可以有多个活跃行，但不能单独列出与定向踢下线）；
+   多设备治理需要再补 `agent_id + device_id` 维度。
+3. 无 refresh 复用检测的主动告警：重放只会得到 `-32001`，不会触发安全事件或指标。

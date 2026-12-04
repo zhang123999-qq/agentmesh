@@ -2,6 +2,28 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 文档全量整理（docs only，无代码改动）
+
+**测试基线：979**（不变；本轮只改 `.md`，`npm test` 仍 exit 0）。
+
+清掉了文档与代码之间的口径漂移，逐项如下：
+
+| 文档 | 修正 |
+| --- | --- |
+| `docs/architecture.md` | RPC 「31/31」与「26/26」两处旧计数 → **32/32**；数据模型表补 `invites`（v12）与 `refresh_tokens`（v13）；新增三条 `/invite/*` 入口表，并写明脚本端点的只读语义与 e2e |
+| `docs/status.md` | RPC 计数 31 → 32；`agent` 行补 `agent.refresh` 与两处"同时吊销 refresh"；类型化方法覆盖「23 个」→ **32 个（全部）** |
+| `docs/operations.md` | 心跳由"1 轮未响应即 terminate"改为"连续 2 轮"；撤销章节原先写"仅进程内生效、重启复活"（与同文档 v11 段落自相矛盾）→ 改为落库持久化并说明联动吊销；迁移章节 v9 → **v13** 并补 v9…v13 脉络表；新增「刷新令牌运维（v13）」 |
+| `apps/server/README.md` | 补 `REFRESH_TOKEN_TTL_SECONDS`；心跳说明改 2 轮；Endpoints 补三条 `/invite/*`；账号表补 `agent.refresh` / `revokeToken` / `disable`；安全章节原先「Token revocation (not implemented)」→ 改为 v11 持久化撤销 + v13 refresh 轮换 |
+| `packages/store/README.md` | 迁移表补 v9…v13；表结构补 `revoked_tokens` / `invites` / `refresh_tokens`；DAO 一览补 `WorkspacesDao` / `InvitesDao` / `RevokedTokensDao` / `RefreshTokensDao`；「多租户债务（推迟 US-022+）」整段已过时 → 改为 v9 已完成的现状 |
+| `packages/sdk/README.md` | 「All 21 registered RPC methods」→ **32**（补全方法名）并说明 `refresh()` 的轮换语义 |
+| `apps/cli/README.md` | 「只调用已注册的 21 个 RPC」→ 当前 32 个，措辞改为"只用协议已有方法" |
+| `docker/README.md` | 迁移幂等示例按 v13 重写；补一条 refresh token 不需要额外挂载密钥的说明 |
+| `README.md`（根） | migrations「v1–v11」→ **v1–v13**；Android 段补当前发布版 1.2 / code 3 与体积、纯净包结论 |
+| `docs/decisions.md` | 新增「长连接无感续期：refresh token 轮换（v13）」决策记录（含 4 个被否决方案、四层联锁、秒/毫秒口径坑、3 条诚实边界） |
+
+历史章节（changelog 旧批次、decisions 旧评审里的 21/23/26 计数）**保持原样**——那是当时的真实记录，
+不做追溯性改写。`docs/reports/release-1.2-invites-and-refresh.md` 为本阶段验收存档。
+
 ## 2026-12-04 — 长连接无感保活与自动续期（feat: v13 refresh tokens）
 
 **测试基线：979**（store 78 → 85、sdk 26 → 28、server 432 → 444、web 59 → 64；另加 2 条监听脚本 e2e。
