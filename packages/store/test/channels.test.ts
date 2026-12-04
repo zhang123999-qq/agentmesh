@@ -29,6 +29,24 @@ describe('ChannelsDao', () => {
     expect(repos.channels.delete('chn_2')).toBe(false);
     expect(repos.channels.count()).toBe(1);
   });
+
+  it('pages through channels and never rewrites a row for an empty patch', () => {
+    const { repos } = makeStore();
+    for (const id of ['chn_1', 'chn_2', 'chn_3']) {
+      repos.channels.create({ id, name: id, createdBy: 'admin_1', createdAt: 1 });
+    }
+
+    expect(repos.channels.list({ limit: 2 }).map((c) => c.id)).toEqual(['chn_1', 'chn_2']);
+    expect(repos.channels.list({ limit: 2, offset: 2 }).map((c) => c.id)).toEqual(['chn_3']);
+
+    // An empty patch is a read, not an UPDATE.
+    expect(repos.channels.update('chn_1', {})?.name).toBe('chn_1');
+    expect(repos.channels.update('missing', {})).toBeUndefined();
+
+    // createdBy is patchable like the name.
+    expect(repos.channels.update('chn_2', { createdBy: 'admin_2' })?.createdBy).toBe('admin_2');
+    expect(repos.channels.list({ createdBy: 'admin_2' }).map((c) => c.id)).toEqual(['chn_2']);
+  });
 });
 
 describe('ChannelMembersDao', () => {

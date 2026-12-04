@@ -13,7 +13,8 @@
 | `src/app/dashboard/tasks/detail/page.tsx` | 由 `/tasks/[id]` 迁移为 `/tasks/detail?id=...`（静态导出不能预渲染未知动态段），并用 `<Suspense>` 包住 `useSearchParams()` |
 | `src/lib/ws-url.ts` | 运行时 WebSocket 地址解析：localStorage 覆盖 > 构建时 `NEXT_PUBLIC_WS_URL` > `ws://localhost:8787/ws` |
 | `src/app/login/page.tsx` | 新增可折叠的「服务器地址」输入，打包版可现场切换环境（留空恢复内置地址） |
-| `src/lib/sdk-provider.tsx` | `visibilitychange` / `online` 时立即重连（不等退避），靠 SDK 的 `lastSeenEpoch` 补发断线期间的消息 |
+| `src/lib/sdk-provider.tsx` | `visibilitychange` / `online` / Capacitor `appStateChange` 回前台时立即健康检查与重连（不等退避），靠 SDK 的 `lastSeenEpoch` 补发断线期间的消息；可见时 25s 一次应用层 `ping`；JWT 到期前 5 分钟或 `-32001` 时静默 `agent.refresh` 续期 |
+| `src/lib/session.ts` | 会话持久化：JWT + `refreshToken`（同级 localStorage，**永不存 secret**）；过期不清空而是进入待续期状态，refresh 也失效才丢弃 |
 | `capacitor.config.ts` | `appId=com.agentmesh.admin`、`appName=AgentMesh`、`webDir=out` |
 | `android/` | Capacitor 9 生成的原生工程（AGP 9.4.1 / Gradle 9.8.2 / compileSdk 37 / minSdk 26） |
 | `android/app/src/main/res/xml/network_security_config.xml` | 全局禁明文，仅放行 `localhost` / `127.0.0.1` / `10.0.2.2` |
@@ -196,8 +197,12 @@ cd F:\代码\agentmesh\apps\web\android
   浏览器后台仍只允许 `admin`——两者的权限边界不一样，别把 APK 当成"后台的手机版"。
 - **APK 里没有后台页面**：`/dashboard/*` 在原生壳内不可达，`/dashboard/tasks/detail` 这类页面只存在于浏览器端。
 - **没有推送**：后台被系统挂起后收不到新任务通知，需要 FCM + 服务端推送才能补。
-- **长时间不活动会掉线**：JWT 默认 1 小时（`JWT_EXPIRES_IN_SECONDS`），过期后重连拿到 `-32001`，
-  客户端会退回登录页。要"挂着不掉"目前只能调大 TTL；带续期凭证的方案尚未实现。
+- **长时间不活动不再掉线（v13）**：JWT 默认 1 小时（`JWT_EXPIRES_IN_SECONDS`），但登录时服务端同时发
+  `refreshToken`（默认 30 天）。客户端把两者同级存 `localStorage`（**secret 从不落盘**），在 JWT 到期前
+  5 分钟、或重连撞到 `-32001` 时静默调 `agent.refresh` 换新；**只有 refreshToken 也失效**（过期/吊销/账号停用）
+  才退回登录页。切回前台（Capacitor `appStateChange`）会立刻做一次健康检查 + 需要时续期。
+- **弱网不再一刀切**：服务端心跳改成连续 2 轮没响应才 `terminate`；客户端可见时每 25 秒发应用层 `ping`
+  （浏览器/WebView 回不了原生 pong，协议 `ping` 也算存活）。锁屏一分钟再回来通常是原地继续，不是重连。
 - **WebView 主题**：`next/font` 的 Inter 在构建时已自托管，离线可用；如果需要中文思源字体需另行打包。
 - **没有在 CI 里构建 APK**：`android/` 的 Gradle 构建需要 Android SDK，GitHub 托管 runner 有，但当前没有加 job（避免拖慢每次提交）。需要的话可以单加一个只跑 release 的手动 workflow。
 - **targetSdk 37 / minSdk 26**：Android 8.0 以下装不上；上架前按商店当年要求复核 targetSdk。
@@ -215,4 +220,7 @@ cd F:\代码\agentmesh\apps\web\android
 5. **链路通**：随便填名字 + 假邀请码 → 出现 `invite is not valid`（说明静态资源、WS、错误渲染都正常）。
 6. **兑换成功**：真邀请码 → 自动带着新账号进 `/chat`，顶部 `CONNECTED`，能发出消息。
 7. **断线恢复**：切后台 2 分钟再回来 → 自动重连、期间消息补齐（`seq` 连续）。
-8. **停用即踢**：服务端 `agent disable --agent-id <id>` → App 立刻断开，不是继续假装在线。
+8. **无感续期**（v13）：把服务端 `JWT_EXPIRES_IN_SECONDS` 调到 120 秒，登录后等 3 分钟不发任何消息，
+   App 仍在 `CONNECTED`（日志里有 `agent.refresh`，没有跳回登录页）。
+9. **停用即踢**：服务端 `agent disable --agent-id <id>` → App 立刻断开，**且不会被 refresh 悄悄救活**
+   （停用同时吊销该账号全部 refresh 行，再连只能重新登录）。

@@ -54,6 +54,10 @@ export const WEAK_JWT_SECRET_VALUES: ReadonlySet<string> = new Set([
 export const DEFAULT_JWT_EXPIRES_IN_SECONDS = 3600;
 /** Upper bound so a typo cannot mint effectively eternal tokens. */
 export const MAX_JWT_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+/** Refresh tokens outlive access tokens by design: 30 days, capped at a year. */
+export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const MAX_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 365; // 365 days
 /** Default `iss` claim; clients may check it but the server always validates it. */
 export const DEFAULT_JWT_ISSUER = 'agentmesh';
 
@@ -162,6 +166,12 @@ export interface ServerConfig {
   readonly jwtSecret: string;
   /** Access-token lifetime in seconds. */
   readonly jwtExpiresInSeconds: number;
+  /**
+   * Refresh-token lifetime in seconds (v13). Refresh tokens are the long-lived
+   * half of the pair: a client keeps one in `localStorage` and rotates it for a
+   * new JWT, so this bounds how long a powered-off client stays logged in.
+   */
+  readonly refreshTokenTtlSeconds: number;
   /** `iss` claim written into and validated on every token. */
   readonly jwtIssuer: string;
   /** Allow `agent.register` to mint an `admin` role (default false). */
@@ -309,6 +319,29 @@ function parseBoolean(
   if (TRUE_VALUES.has(value)) return true;
   if (FALSE_VALUES.has(value)) return false;
   throw new ConfigError(`${key} must be a boolean (true/false), got "${raw.trim()}"`, key);
+}
+
+function parseRefreshTokenTtl(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
+  const value = raw.trim();
+  if (!/^\d+$/.test(value)) {
+    throw new ConfigError(
+      `REFRESH_TOKEN_TTL_SECONDS must be an integer number of seconds, got "${value}"`,
+      'REFRESH_TOKEN_TTL_SECONDS',
+    );
+  }
+  const seconds = Number(value);
+  if (
+    !Number.isSafeInteger(seconds) ||
+    seconds <= 0 ||
+    seconds > MAX_REFRESH_TOKEN_TTL_SECONDS
+  ) {
+    throw new ConfigError(
+      `REFRESH_TOKEN_TTL_SECONDS must be between 1 and ${MAX_REFRESH_TOKEN_TTL_SECONDS}, got ${seconds}`,
+      'REFRESH_TOKEN_TTL_SECONDS',
+    );
+  }
+  return seconds;
 }
 
 function parseJwtExpiresIn(raw: string | undefined): number {
@@ -509,6 +542,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dbPath: readString(env, 'DB_PATH', DEFAULT_DB_PATH),
     jwtSecret: resolveJwtSecret(env, nodeEnv),
     jwtExpiresInSeconds: parseJwtExpiresIn(env.JWT_EXPIRES_IN_SECONDS),
+    refreshTokenTtlSeconds: parseRefreshTokenTtl(env.REFRESH_TOKEN_TTL_SECONDS),
     jwtIssuer: readString(env, 'JWT_ISSUER', DEFAULT_JWT_ISSUER),
     allowAdminSelfRegister: parseBoolean(
       env.ALLOW_ADMIN_SELF_REGISTER,
@@ -686,6 +720,7 @@ export function describeConfig(config: ServerConfig): Record<string, unknown> {
     version: config.version,
     jwtIssuer: config.jwtIssuer,
     jwtExpiresInSeconds: config.jwtExpiresInSeconds,
+    refreshTokenTtlSeconds: config.refreshTokenTtlSeconds,
     allowAdminSelfRegister: config.allowAdminSelfRegister,
     demoMode: config.demoMode,
     registerMode: config.registerMode,

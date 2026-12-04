@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { subscribeJoinCode } from '@/lib/app-links';
 import { useSdk } from '@/lib/sdk-provider';
-import { saveSession } from '@/lib/session';
+import { saveSession, sessionFromAuth } from '@/lib/session';
 import { useToast } from '@/lib/toast';
 
 /**
@@ -116,7 +116,8 @@ export default function JoinPage() {
       const live = await connect(serverUrl, auth.token);
       void live;
       markAuthenticated(auth.agentId, auth.role);
-      saveSession({ token: auth.token, agentId: auth.agentId, role: auth.role });
+      const stored = sessionFromAuth(auth);
+      if (stored !== null) saveSession(stored);
       setSignedIn(true);
       setRedeemed({
         agentId: result.agentId,

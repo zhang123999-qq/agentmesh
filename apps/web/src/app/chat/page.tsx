@@ -17,7 +17,7 @@ import { markSeqSeen } from '@/lib/seq-registry';
 import { isNativeShell } from '@/lib/native';
 import { BAKED_AGENT_ID, BAKED_SECRET, hasBakedLogin } from '@/lib/baked-login';
 import { resolveWsUrl } from '@/lib/ws-url';
-import { saveSession } from '@/lib/session';
+import { saveSession, sessionFromAuth } from '@/lib/session';
 import type { AccountView, ChannelView, MessageView } from '@agentmesh/sdk';
 
 const LAST_CHANNEL_KEY = 'agentmesh.chatChannel.v1';
@@ -64,9 +64,8 @@ export default function ChatPage() {
         const active = await connect(resolveWsUrl());
         const result = await active.authenticate({ agentId: BAKED_AGENT_ID, secret: BAKED_SECRET });
         markAuthenticated(result.agentId, result.role);
-        if (result.token !== undefined) {
-          saveSession({ token: result.token, agentId: result.agentId, role: result.role });
-        }
+        const stored = sessionFromAuth(result);
+        if (stored !== null) saveSession(stored);
       } catch (err) {
         showToast(err instanceof Error ? `自动登录失败：${err.message}` : '自动登录失败，请手动登录', 'error');
       }

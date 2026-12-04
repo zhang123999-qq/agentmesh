@@ -205,8 +205,13 @@ export class WsSession {
   readonly #sentOrder: number[] = [];
   readonly #dedupeWindow: number;
 
-  /** Native `ws` heartbeat flag: cleared per interval, set by a pong. */
-  isAlive = true;
+  /**
+   * Native `ws` heartbeat counter: how many heartbeat rounds this socket went
+   * without proving liveness (a pong or an app-level `ping` resets it).
+   * Terminated only at `>= 2` so one missed round — a weak link, a locked
+   * phone, a throttled timer — does not kill an otherwise healthy session.
+   */
+  missedPings = 0;
   /** Set once the socket closed; further sends are dropped. */
   closed = false;
 

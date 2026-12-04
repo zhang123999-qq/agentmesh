@@ -13,6 +13,12 @@ const assets = [
     from: 'docs/templates/invite-agent-guide.md',
     to: 'apps/server/dist/http/invite-agent-guide.md',
   },
+  {
+    // Served verbatim by `GET /invite/<code>/agentmesh-listener.mjs`; the
+    // integration test runs this exact file through `node`.
+    from: 'apps/server/assets/agentmesh-listener.mjs',
+    to: 'apps/server/dist/http/agentmesh-listener.mjs',
+  },
 ];
 
 let failed = false;

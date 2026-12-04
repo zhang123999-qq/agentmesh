@@ -53,7 +53,7 @@ import { HashChainMonitor } from './modules/hash-chain.js';
 import { registerRevocationModule } from './modules/revocation.js';
 import { registerInviteModule, type InviteModuleOptions, type InvitesService } from './modules/invites.js';
 import { registerWorkspaceModule } from './modules/workspace.js';
-import { registerInviteHttpRoutes } from './http/invite-endpoints.js';
+import { registerInviteHttpRoutes, type InviteHttpOptions } from './http/invite-endpoints.js';
 import { MetricsRegistry } from './metrics.js';
 import { TokenRevocationRegistry } from './auth/revocation.js';
 import { createHandlerRegistry, type HandlerRegistry } from './registry.js';
@@ -118,6 +118,11 @@ export interface BuildServerOptions {
    * `POST /invite/<code>`). Default: on whenever the invite module is wired.
    */
   readonly inviteHttp?: boolean;
+  /**
+   * Seams for the invite HTTP routes (tests render/serve a fixed guide or
+   * script instead of reading `dist/http` from disk).
+   */
+  readonly inviteHttpOptions?: Pick<InviteHttpOptions, 'guideTemplate' | 'listenerScript'>;
   /**
    * Register the task module (US-008). Default: on whenever a store is wired.
    * Turn it off when the caller installs its own `task.*` stubs.
@@ -284,7 +289,14 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
     // same invariant as the other feature modules); admin-gated in the handler.
     // Revocation is enforced inside `tokens.verify`.
     if (options.registerRevocation !== false) {
-      registerRevocationModule(registry, { tokens, revocations, logger });
+      registerRevocationModule(registry, {
+        tokens,
+        revocations,
+        logger,
+        ...(store.repos.refreshTokens === undefined
+          ? {}
+          : { refreshTokens: store.repos.refreshTokens }),
+      });
     }
     if (options.registerAccounts !== false) {
       // Reuse the decorated DAO so account writes travel through the same
@@ -301,6 +313,8 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           allowAdminSelfRegister: config.allowAdminSelfRegister,
           registerMode: config.registerMode,
           workspaces: store.repos.workspaces,
+          refreshTokens: store.repos.refreshTokens,
+          refreshTtlSeconds: config.refreshTokenTtlSeconds,
           authRateLimit: {
             maxFailedAttempts: config.authMaxFailedAttempts,
             failWindowSeconds: config.authFailWindowSeconds,
@@ -612,6 +626,7 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
       ...(config.allowedOrigins[0] === undefined
         ? {}
         : { publicOrigin: config.allowedOrigins[0] }),
+      ...options.inviteHttpOptions,
       logger,
     });
   }

@@ -19,8 +19,10 @@
  * - **Registry** — `Map<agentId, Set<WebSocket>>` plus the per-session objects.
  * - **Presence** — `presence.update` online/offline broadcasts to every other
  *   authenticated connection.
- * - **Heartbeat** — native WS ping every `heartbeatIntervalMs`; a socket that
- *   misses one interval is `terminate()`d.
+ * - **Heartbeat** — native WS ping every `heartbeatIntervalMs`; an app-level
+ *   `ping` frame also counts as liveness. A socket is `terminate()`d only after
+ *   `HEARTBEAT_MAX_MISSED` consecutive silent rounds, so a single dropped pong
+ *   (locked phone, throttled timer, weak link) does not cost a reconnect.
  * - **Epoch / resume** — the epoch is generated once per gateway instance
  *   (`randomUUID()`), i.e. a server restart invalidates every client cursor.
  *   `welcome` carries `{epoch, seq, protocolVersion}`; `resume` compares the
@@ -118,6 +120,13 @@ export const DEFAULT_AGENT_RATE_LIMITED_METHODS: readonly string[] = [METHODS.me
 export const WS_CLOSE_UNAUTHORIZED = 4401;
 /** Close code used when the gateway shuts down. */
 export const WS_CLOSE_SHUTDOWN = 1001;
+
+/**
+ * Consecutive heartbeat rounds a socket may stay silent before `terminate()`.
+ * Two, not one: a single missed pong is routine on mobile (screen locked, radio
+ * parked) and reaping there forces a reconnect + resume for no reason.
+ */
+export const HEARTBEAT_MAX_MISSED = 2;
 
 export interface BucketLimits {
   readonly ratePerSecond: number;
@@ -435,7 +444,7 @@ export class WsGateway {
       this.#enqueue(session, data);
     });
     socket.on('pong', () => {
-      session.isAlive = true;
+      session.missedPings = 0;
     });
     socket.on('error', (err: Error) => {
       this.#logger.warn({ sessionId: session.id, err: String(err), msg: 'ws.socket.error' });
@@ -600,11 +609,14 @@ export class WsGateway {
   ): Promise<void> {
     switch (controlType) {
       case 'ping':
-        // Protocol-level heartbeat: echo the client timestamp.
+        // Protocol-level heartbeat: echo the client timestamp. An app-level
+        // ping is just as good a liveness proof as a native pong — a browser
+        // or WebView cannot send the latter, and proxies may swallow it.
+        session.missedPings = 0;
         session.send(buildPongFrame(readPingTs(value)));
         return;
       case 'pong':
-        session.isAlive = true;
+        session.missedPings = 0;
         return;
       case 'resume':
         this.#handleResume(session, value);
@@ -1079,15 +1091,27 @@ export class WsGateway {
   // --------------------------------------------------------------- heartbeat
 
   /**
-   * One heartbeat round: terminate sockets that missed the previous ping,
-   * then ping the rest. Exposed for tests (deterministic, no timer needed).
+   * One heartbeat round: terminate sockets that have now missed
+   * `HEARTBEAT_MAX_MISSED` rounds in a row, then ping the rest.
+   *
+   * Tolerating one missed round matters in practice: a phone that just locked
+   * its screen, a Wi-Fi hiccup, or a JS timer throttled in a background tab can
+   * all swallow a single pong. Killing the socket there costs a full reconnect
+   * (and, before v13, a re-login); waiting one more round converts that into a
+   * no-op. Real dead peers still get reaped, one interval later.
+   *
+   * Exposed for tests (deterministic, no timer needed).
    */
   sweepHeartbeat(): number {
     let terminated = 0;
     for (const session of this.#sessions) {
       if (session.closed) continue;
-      if (!session.isAlive) {
-        this.#logger.warn({ sessionId: session.id, msg: 'ws.heartbeat.timeout' });
+      if (session.missedPings >= HEARTBEAT_MAX_MISSED) {
+        this.#logger.warn({
+          sessionId: session.id,
+          missedPings: session.missedPings,
+          msg: 'ws.heartbeat.timeout',
+        });
         try {
           session.socket.terminate();
         } catch {
@@ -1096,7 +1120,7 @@ export class WsGateway {
         terminated += 1;
         continue;
       }
-      session.isAlive = false;
+      session.missedPings += 1;
       try {
         if (session.socket.readyState === WebSocket.OPEN) session.socket.ping();
       } catch (err) {

@@ -1,9 +1,24 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { App } from '@capacitor/app';
 import { AgentMeshClient, type ConnectionStatus } from '@agentmesh/sdk';
-import { clearSession, isAuthError, loadSession } from './session';
+import {
+  clearSession,
+  isAuthError,
+  isSessionExpired,
+  loadSession,
+  needsRefresh,
+  refreshTokenUsable,
+  saveSession,
+  sessionFromAuth,
+} from './session';
 import { defaultWsUrl, loadWsUrlOverride, saveWsUrlOverride, clearWsUrlOverride } from './ws-url';
+
+/** How often an open console proves liveness with an app-level `ping`. */
+const PING_INTERVAL_MS = 25_000;
+/** How often the session is checked for the upcoming-expiry rotation. */
+const SESSION_CHECK_INTERVAL_MS = 60_000;
 
 interface SdkContextValue {
   client: AgentMeshClient | null;
@@ -12,6 +27,12 @@ interface SdkContextValue {
   disconnect: () => void;
   /** Record a successful authentication (sets isAdmin/agentId for the UI). */
   markAuthenticated: (agentId: string, role: string) => void;
+  /**
+   * Silently rotate the session (v13 refresh token). Returns `true` when a new
+   * JWT was stored; `false` leaves the current session untouched on transient
+   * failures and clears it when the server says the refresh token is dead.
+   */
+  refreshSession: () => Promise<boolean>;
   isAdmin: boolean;
   agentId: string | null;
   /** True while a stored session is being restored on mount. */
@@ -43,30 +64,131 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
   const [agentId, setAgentId] = useState<string | null>(null);
   const [authRestoring, setAuthRestoring] = useState(true);
   const [serverUrl, setServerUrlState] = useState(initialUrl ?? defaultWsUrl());
+  /** Single-flight guard: concurrent triggers share one rotation. */
+  const refreshingRef = useRef<Promise<boolean> | null>(null);
+  /**
+   * Late-bound rotation entry. `connect` needs it to recover from a rejected
+   * JWT, but it is defined in terms of `connect` — a ref breaks the cycle
+   * without making either callback unstable.
+   */
+  const rotateRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false));
+  /** Latest endpoint, readable from callbacks that must not re-subscribe. */
+  const serverUrlRef = useRef(serverUrl);
+  serverUrlRef.current = serverUrl;
+
+  const forgetSession = useCallback(() => {
+    clearSession();
+    setIsAdmin(false);
+    setAgentId(null);
+  }, []);
+
+  const connect = useCallback(
+    async (url: string, token?: string): Promise<AgentMeshClient> => {
+      const existing = clientRef.current;
+      if (existing && existing.state !== 'closed') existing.close();
+      // Recreate with new URL/token.
+      const newClient = new AgentMeshClient({
+        url,
+        autoReconnect: true,
+        gapPolicy: 'auto',
+        ...(token ? { token } : {}),
+      });
+      clientRef.current = newClient;
+
+      newClient.onConnection((evt) => {
+        setStatus(evt.status);
+        if (evt.status === 'closed' && isAuthError(evt.error)) {
+          // The JWT is dead (expired or revoked). Before bouncing to the login
+          // page, try the long-lived refresh token: only if that fails too is
+          // the login really gone.
+          void rotateRef.current().then((rotated) => {
+            if (!rotated) forgetSession();
+          });
+        }
+      });
+
+      try {
+        await newClient.connect();
+      } catch (err) {
+        console.error('connect failed', err);
+        throw err;
+      }
+      return newClient;
+    },
+    [forgetSession],
+  );
 
   /**
-   * Shared connection handler (mount client and login-created clients alike):
-   * track status, and when the server ends the session for a revoked token
-   * (4401 → -32001), drop the stored session so the next visit does not
-   * retry a dead token, and fall back to the login page. Transient drops
-   * (no -32001 error) keep the stored session for the auto-reconnect.
+   * Exchange the stored refresh token for a fresh JWT + refresh token (v13).
+   *
+   * Design notes:
+   * - it is safe to call whenever: single-flight, no-op without a usable
+   *   refresh token, and a transient network error keeps the session intact so
+   *   the next tick retries;
+   * - the rotation is atomic server-side (the old refresh token is dead the
+   *   moment this succeeds), so a lost response means "log in again", never a
+   *   silently half-rotated pair;
+   * - a rejected refresh (`-32001`) is authoritative: the account was disabled,
+   *   the token was revoked, or the chain was replayed — all of which mean the
+   *   user has to log in again.
    */
-  const attachConnectionHandler = (client: AgentMeshClient): (() => void) =>
-    client.onConnection((evt) => {
-      setStatus(evt.status);
-      if (evt.status === 'closed' && isAuthError(evt.error)) {
-        clearSession();
-        setIsAdmin(false);
-        setAgentId(null);
+  const rotateSession = useCallback(async (): Promise<boolean> => {
+    if (refreshingRef.current !== null) return refreshingRef.current;
+    const task = (async (): Promise<boolean> => {
+      const stored = loadSession();
+      if (stored === null || stored.refreshToken === undefined) return false;
+      if (!refreshTokenUsable(stored)) return false;
+
+      const url = loadWsUrlOverride() ?? serverUrlRef.current ?? '';
+      if (url === '') return false;
+      try {
+        let client = clientRef.current;
+        if (client === null || client.state !== 'connected') {
+          // An anonymous socket is enough: `agent.refresh` authenticates with
+          // the refresh token itself, and rebuilding keeps the dead JWT from
+          // being replayed in the handshake.
+          client = await connect(url);
+        }
+        const result = await client.refresh({ refreshToken: stored.refreshToken });
+        const next = sessionFromAuth({
+          token: result.token,
+          agentId: result.agentId,
+          role: result.role,
+          refreshToken: result.refreshToken,
+          refreshExpiresAt: result.refreshExpiresAt,
+        });
+        if (next === null) return false;
+        saveSession(next);
+        setAgentId(next.agentId);
+        setIsAdmin(next.role === 'admin');
+        return true;
+      } catch (err) {
+        if (isAuthError(err)) {
+          clearSession();
+          return false;
+        }
+        console.error('session refresh failed (will retry)', err);
+        return false;
       }
-    });
+    })();
+    refreshingRef.current = task;
+    try {
+      return await task;
+    } finally {
+      refreshingRef.current = null;
+    }
+  }, [connect]);
+
+  rotateRef.current = rotateSession;
 
   useEffect(() => {
-    // Restore a stored login (localStorage JWT) so a refresh keeps the
-    // session. A stored token that the server rejects (-32001: expired or
-    // revoked) is discarded instead of retried.
+    // Restore a stored login (localStorage JWT + refresh token) so a refresh
+    // keeps the session.
     const stored = loadSession();
-    const token = initialToken ?? stored?.token;
+    // A restore with an expired JWT connects anonymously and rotates instead
+    // of handing the server a token it will reject.
+    const reusable = stored !== null && !isSessionExpired(stored);
+    const token = initialToken ?? (reusable ? stored?.token : undefined);
     // An operator-supplied endpoint (settings in the Android shell) beats the
     // build-time default, otherwise the packaged APK could only ever talk to
     // the server that was compiled into it.
@@ -79,16 +201,29 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
     });
     clientRef.current = client;
 
-    const unsubStatus = attachConnectionHandler(client);
+    const unsubStatus = client.onConnection((evt) => {
+      setStatus(evt.status);
+      if (evt.status === 'closed' && isAuthError(evt.error)) {
+        void rotateSession().then((rotated) => {
+          if (!rotated) forgetSession();
+        });
+      }
+    });
 
     let cancelled = false;
     if (url) {
       setServerUrlState(url);
       client
         .connect()
-        .then(() => {
+        .then(async () => {
           if (cancelled) return;
           if (stored !== null) {
+            if (needsRefresh(stored)) {
+              // Expired-but-recoverable, or expiring inside the lead window:
+              // rotate now so the UI never sees a dead token.
+              await rotateSession();
+            }
+            if (cancelled) return;
             setAgentId(stored.agentId);
             setIsAdmin(stored.role === 'admin');
           }
@@ -96,7 +231,11 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
         })
         .catch((err: unknown) => {
           console.error('connect failed', err);
-          if (stored !== null && isAuthError(err)) clearSession();
+          if (stored !== null && isAuthError(err)) {
+            void rotateSession().then((rotated) => {
+              if (!rotated) forgetSession();
+            });
+          }
           if (!cancelled) setAuthRestoring(false);
         });
     } else {
@@ -108,66 +247,119 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
       unsubStatus();
       client.close();
     };
-  }, [initialUrl, initialToken]);
+  }, [initialUrl, initialToken, rotateSession, forgetSession]);
+
+  /**
+   * Liveness + rotation loop.
+   *
+   * - **Ping** — while the page is visible and the socket is open, send the
+   *   protocol `ping` every 25s. A browser/WebView cannot answer a native WS
+   *   ping, and the server now counts an app-level ping as liveness, so this is
+   *   what keeps an idle-but-open console from being reaped.
+   * - **Rotation** — when the JWT enters its 5-minute lead window, rotate
+   *   silently. No navigation, no toast: the user just stays logged in.
+   * - **Healing** — a socket that died while we were not looking (backgrounded
+   *   timer, dead Wi-Fi) is reconnected here instead of waiting for a click.
+   */
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      const active = clientRef.current;
+      if (active === null) return;
+      const stored = loadSession();
+      const wanted = stored !== null || active.token !== undefined;
+      if (!wanted) return;
+      if (needsRefresh(stored)) {
+        void rotateSession();
+        return;
+      }
+      if (active.state === 'connected') {
+        active.sendRaw({ type: 'ping', ts: Date.now() });
+        return;
+      }
+      if (active.state === 'connecting') return;
+      const url = loadWsUrlOverride() ?? serverUrlRef.current ?? '';
+      if (url === '') return;
+      void active.connect().catch((err: unknown) => {
+        console.error('reconnect failed', err);
+      });
+    };
+
+    const timer = setInterval(tick, PING_INTERVAL_MS);
+    const sessionTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (needsRefresh(loadSession())) void rotateSession();
+    }, SESSION_CHECK_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+      clearInterval(sessionTimer);
+    };
+  }, [rotateSession]);
 
   /**
    * Mobile/WebView liveness: Android suspends the WebSocket while the app is
    * backgrounded, and the SDK's reconnect timer can be throttled with it. When
-   * the app becomes visible again (or the network comes back), reconnect right
-   * away instead of waiting out the backoff — `connect()` resumes from
-   * `lastSeenEpoch`, so the gap is replayed rather than dropped.
+   * the app becomes visible again (or the network comes back, or Capacitor
+   * reports the app is active again), health-check immediately instead of
+   * waiting out the backoff — `connect()` resumes from `lastSeenEpoch`, so the
+   * gap is replayed rather than dropped.
    *
    * Only reconnect when a session proves the user still wants to be connected;
    * a logged-out or revoked session (already cleared) stays disconnected.
    */
   useEffect(() => {
-    const resumeIfNeeded = () => {
+    const resumeNow = () => {
       const active = clientRef.current;
       if (active === null) return;
-      const wanted = loadSession() !== null || active.token !== undefined;
+      const stored = loadSession();
+      const wanted = stored !== null || active.token !== undefined;
       if (!wanted) return;
-      if (active.state === 'connected' || active.state === 'connecting') return;
+      if (needsRefresh(stored)) {
+        void rotateSession();
+        return;
+      }
+      if (active.state === 'connected') {
+        // Already up: prove it, so the server's next sweep sees a live peer.
+        active.sendRaw({ type: 'ping', ts: Date.now() });
+        return;
+      }
+      if (active.state === 'connecting') return;
       void active.connect().catch((err: unknown) => {
         console.error('resume reconnect failed', err);
       });
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') resumeIfNeeded();
+      if (document.visibilityState === 'visible') resumeNow();
     };
 
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('online', resumeIfNeeded);
+    window.addEventListener('online', resumeNow);
+
+    // Capacitor fires `appStateChange` for the Android shell (and via the web
+    // implementation on visibilitychange); returning from background is the
+    // moment a suspended socket most needs a health check.
+    let disposed = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    void App.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) resumeNow();
+    })
+      .then((listener) => {
+        if (disposed) void listener.remove();
+        else handle = listener;
+      })
+      .catch(() => {
+        // Plain browser without the web implementation: visibilitychange above
+        // already covers it.
+      });
+
     return () => {
+      disposed = true;
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('online', resumeIfNeeded);
+      window.removeEventListener('online', resumeNow);
+      if (handle !== undefined) void handle.remove();
     };
-  }, []);
-
-  const connect = async (url: string, token?: string): Promise<AgentMeshClient> => {
-    const existing = clientRef.current;
-    if (existing && existing.state !== 'closed') existing.close();
-    // Recreate with new URL/token.
-    const newClient = new AgentMeshClient({
-      url,
-      autoReconnect: true,
-      gapPolicy: 'auto',
-      ...(token ? { token } : {}),
-    });
-    clientRef.current = newClient;
-
-    attachConnectionHandler(newClient);
-
-    try {
-      await newClient.connect();
-    } catch (err) {
-      console.error('connect failed', err);
-      throw err;
-    }
-    // Return the live client so callers authenticate against the NEW socket,
-    // not a stale reference captured before this reconnect.
-    return newClient;
-  };
+  }, [rotateSession]);
 
   const disconnect = () => {
     clearSession();
@@ -201,6 +393,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
         connect,
         disconnect,
         markAuthenticated,
+        refreshSession: rotateSession,
         isAdmin,
         agentId,
         authRestoring,
@@ -212,3 +405,5 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
     </SdkContext.Provider>
   );
 }
+
+export type { StoredSession } from './session';

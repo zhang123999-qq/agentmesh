@@ -49,8 +49,9 @@ describe('migrations', () => {
       'workspace_lifecycle',
       'revoked_tokens',
       'agent_invites',
+      'refresh_tokens',
     ]);
-    expect(applied.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(applied.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   });
 
   it('is idempotent: a second run applies nothing and does not throw', () => {
@@ -58,7 +59,7 @@ describe('migrations', () => {
     const second = runMigrations(db);
     expect(second.applied).toEqual([]);
     expect(second.version).toBe(CURRENT_SCHEMA_VERSION);
-    expect(listAppliedMigrations(db)).toHaveLength(12);
+    expect(listAppliedMigrations(db)).toHaveLength(13);
 
     // Third run on the same handle: still fine.
     expect(() => runMigrations(db)).not.toThrow();
@@ -70,7 +71,7 @@ describe('migrations', () => {
     db.exec('DELETE FROM schema_version');
     expect(getSchemaVersion(db)).toBe(0);
     const result = runMigrations(db);
-    expect(result.applied).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(result.applied).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(getSchemaVersion(db)).toBe(CURRENT_SCHEMA_VERSION);
   });
 
@@ -113,9 +114,9 @@ describe('migrations', () => {
 
     const result = runMigrations(db);
 
-    expect(result).toEqual({ applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12], version: 12 });
-    expect(getSchemaVersion(db)).toBe(12);
-    expect(listAppliedMigrations(db).map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(result).toEqual({ applied: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], version: 13 });
+    expect(getSchemaVersion(db)).toBe(13);
+    expect(listAppliedMigrations(db).map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
     // messages is untouched by v3-v9, so its table definition is byte-identical.
     const schemaAfter = db
@@ -286,7 +287,7 @@ describe('migrations', () => {
     expect(columnsOf(db, 'accounts').filter((c) => c.name === 'secret_hash')).toHaveLength(1);
 
     // A manual body re-run must not corrupt the ledger.
-    expect(listAppliedMigrations(db).map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(listAppliedMigrations(db).map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(runMigrations(db).applied).toEqual([]);
   });
 
@@ -319,8 +320,8 @@ describe('migrations', () => {
 
     const result = runMigrations(db);
 
-    expect(result).toEqual({ applied: [4, 5, 6, 7, 8, 9, 10, 11, 12], version: 12 });
-    expect(getSchemaVersion(db)).toBe(12);
+    expect(result).toEqual({ applied: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13], version: 13 });
+    expect(getSchemaVersion(db)).toBe(13);
     expect(columnsOf(db, 'accounts').map((c) => c.name)).toContain('secret_hash');
 
     const row = db
@@ -392,7 +393,7 @@ describe('v9 multi-tenant schema (US-022)', () => {
     ).run();
 
     const result = runMigrations(db);
-    expect(result).toEqual({ applied: [9, 10, 11, 12], version: 12 });
+    expect(result).toEqual({ applied: [9, 10, 11, 12, 13], version: 13 });
 
     const row = db
       .prepare('SELECT workspace_id, joined_at FROM channel_members WHERE channel_id = ?')
@@ -466,7 +467,10 @@ describe('v11 revoked_tokens (US-021D follow-up)', () => {
       })();
     }
     const result = runMigrations(db);
-    expect(result).toEqual({ applied: [11, 12], version: 12 });
+    expect(result).toEqual({ applied: [11, 12, 13], version: 13 });
     expect(tableNames(db)).toContain('revoked_tokens');
   });
 });
+
+
+

@@ -472,6 +472,34 @@ export class AgentMeshClient {
     return result;
   }
 
+  /**
+   * Silent re-authentication (`agent.refresh`, v13).
+   *
+   * Rotates a refresh token into a new access token **and** a new refresh token,
+   * then binds this socket with the fresh JWT (a refresh alone would leave the
+   * session unauthenticated for `message.send`). Callers must persist
+   * `result.refreshToken`: the previous value is dead the moment this resolves.
+   *
+   * Typical use is "connect without a token, refresh, keep going":
+   *
+   * ```ts
+   * await client.connect();
+   * const fresh = await client.refresh({ refreshToken: stored });
+   * save(fresh.token, fresh.refreshToken);
+   * ```
+   */
+  async refresh(params: { refreshToken: string }): Promise<AuthResult> {
+    const result = await this.#request<AuthResult>(METHODS.agent.refresh, params);
+    // `agent.refresh` does not bind the session by itself: without this the
+    // socket would keep its old (possibly absent) identity and `message.send`
+    // would fail. Binding re-authenticates with the fresh JWT, which makes the
+    // server sign an equivalent token with a new `jti`; keep the one the caller
+    // is about to persist so `client.token` and stored state never diverge.
+    await this.#authenticateWithToken(result.token);
+    this.#token = result.token;
+    return result;
+  }
+
   listAccounts(params: ListAccountsParams = {}): Promise<AccountListResult> {
     return this.#request(METHODS.agent.list, params);
   }

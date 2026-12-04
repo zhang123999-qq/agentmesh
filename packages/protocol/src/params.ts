@@ -141,6 +141,36 @@ export const agentRevokeTokenResultSchema = z.object({
 export type AgentRevokeTokenResult = z.infer<typeof agentRevokeTokenResultSchema>;
 
 /**
+ * `agent.refresh` (v13) — silent re-authentication.
+ *
+ * The refresh token is an opaque 32-byte CSPRNG value issued by
+ * `agent.authenticate`; the server keeps only its SHA-256. It is single-use:
+ * every successful call rotates it, and a replayed (already rotated) token is
+ * rejected with `-32001` so a stolen copy cannot be used twice.
+ */
+export const agentRefreshParamsSchema = z.object({
+  refreshToken: z.string().min(16).max(512),
+});
+export type AgentRefreshParams = z.infer<typeof agentRefreshParamsSchema>;
+
+/**
+ * Result of `agent.refresh`: the same shape as an authentication, so a client
+ * can treat "refresh" and "authenticate" as one code path.
+ */
+export const agentRefreshResultSchema = z.object({
+  agentId: z.string().min(1),
+  token: z.string().min(1),
+  /** Epoch seconds, same clock as the JWT `exp`. */
+  expiresAt: z.number().int().nonnegative(),
+  role: z.string().min(1),
+  workspaceId: z.string().min(1),
+  refreshToken: z.string().min(16),
+  /** Epoch seconds. */
+  refreshExpiresAt: z.number().int().nonnegative(),
+});
+export type AgentRefreshResult = z.infer<typeof agentRefreshResultSchema>;
+
+/**
  * Workspace lifecycle params (US-025, system-admin only).
  */
 export const workspaceCreateParamsSchema = z.object({

@@ -366,6 +366,33 @@ CREATE INDEX IF NOT EXISTS idx_revoked_tokens_workspace ON revoked_tokens(worksp
  * (dispatcher guard). A nullable timestamp keeps the audit trail (when) without
  * deleting the row, so channel history and events stay referentially intact.
  */
+/**
+ * v13 — long-lived refresh credentials.
+ *
+ * The stack keeps `secret` out of browser storage (it is shown once, at
+ * redemption). A client that wants to survive a JWT expiry therefore holds a
+ * *refresh token* instead: 32 random bytes, stored here only as SHA-256, valid
+ * 30 days by default, single-use (`rotate()` stamps `rotated_at` and inserts
+ * the successor in one transaction). `revoked_at` is set when the account is
+ * disabled or its tokens are revoked, so disabling an account cannot be
+ * outlived by a stale refresh token.
+ */
+const REFRESH_TOKENS_SQL = `
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  token_hash    TEXT PRIMARY KEY,
+  agent_id      TEXT NOT NULL,
+  workspace_id  TEXT NOT NULL DEFAULT '${DEFAULT_WORKSPACE_ID}',
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  rotated_at    INTEGER,
+  revoked_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_agent
+  ON refresh_tokens(agent_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expiry
+  ON refresh_tokens(expires_at);
+`;
+
 const INVITES_SQL = `
 CREATE TABLE IF NOT EXISTS invites (
   id                TEXT PRIMARY KEY,
@@ -507,6 +534,15 @@ export const MIGRATIONS: readonly Migration[] = [
       if (!hasColumn(db, 'accounts', 'disabled_at')) {
         db.exec(ACCOUNT_DISABLED_AT_SQL);
       }
+    },
+  },
+  {
+    version: 13,
+    name: 'refresh_tokens',
+    up: (db) => {
+      // Silent re-auth for long-lived clients: a 30-day credential that can be
+      // rotated for a fresh JWT without the plaintext secret ever being stored.
+      db.exec(REFRESH_TOKENS_SQL);
     },
   },
 ];

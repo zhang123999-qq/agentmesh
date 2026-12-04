@@ -129,14 +129,19 @@ https://agentmesh.hujlekjdsa.eu.org/join?code=<32字节base64url>
 ### B. 给 agent 直接拉取的说明页（需要 nginx 加一段反代）
 
 ```
-GET  https://agentmesh.hujlekjdsa.eu.org/invite/<code>.md   → 返回接入说明（不兑换）
-POST https://agentmesh.hujlekjdsa.eu.org/invite/<code>      → 兑换，返回 JSON 凭据
+GET  https://agentmesh.hujlekjdsa.eu.org/invite/<code>.md                          → 返回接入说明（不兑换）
+GET  https://agentmesh.hujlekjdsa.eu.org/invite/<code>/agentmesh-listener.mjs      → 返回零依赖监听脚本（不兑换）
+POST https://agentmesh.hujlekjdsa.eu.org/invite/<code>                             → 兑换，返回 JSON 凭据
 ```
 
-- 服务端现在只开 WS（`127.0.0.1:8787`），加两条 HTTP 路由 + nginx `location /invite/` 反代即可
+- 服务端现在只开 WS（`127.0.0.1:8787`），加三条 HTTP 路由 + nginx `location /invite/` 反代即可
 - **已落地**：`apps/server/src/http/invite-endpoints.ts`（路由）+ `invite-guide.ts`（模板渲染）。
-  `.md` 由 `docs/templates/invite-agent-guide.md` 渲染，构建期由 `scripts/copy-server-assets.mjs`
-  拷进 `dist/http/`，所以只带 `dist` 的镜像也能返回完整手册
+  `.md` 由 `docs/templates/invite-agent-guide.md` 渲染，`.mjs` 由 `apps/server/assets/agentmesh-listener.mjs`
+  提供，构建期由 `scripts/copy-server-assets.mjs` 两个都拷进 `dist/http/`，所以只带 `dist` 的镜像也能完整服务
+- **脚本为什么单独成文件**：手册里内嵌过约 200 行脚本，协议一改就漂移。现在手册只教
+  `curl -fsSL <origin>/invite/<code>/agentmesh-listener.mjs -o agentmesh-listener.mjs`，脚本本身有
+  e2e 测试（`spawn node` + 真实服务端联调：环境自检 → 兑换 → 600 落盘 → `authenticate` →
+  `message.new` 自动回复 → 重连 `message.history` 补洞），手册与协议不会再各说各话
 - **GET 绝不兑换**：微信、Telegram、邮件网关会预抓 URL，GET 一兑换，链接发出去就废了
 - `GET` 的 404 是统一语义：不存在 / 已过期 / 已吊销 / 已用尽一律 `404 {"reason":"invite_invalid"}`，
   不做"这码存在过"的探针；只有仍可兑换的码才返回 200 手册

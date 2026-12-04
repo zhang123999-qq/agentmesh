@@ -206,6 +206,59 @@ describe('AgentMeshClient transport', () => {
     client.close();
   });
 
+  it('refresh() rotates the pair and binds the socket with the new token', async () => {
+    const factory = new MockFactory();
+    const client = new AgentMeshClient({
+      url: 'ws://mock',
+      transportFactory: factory.factory,
+      gapPolicy: 'strict',
+    });
+
+    const connecting = client.connect();
+    const transport = factory.last;
+    transport.open();
+    welcome(transport);
+    await connecting;
+
+    const freshToken = jwtWithSubject('agt_1');
+    const refreshed = client.refresh({ refreshToken: 'old-refresh-token-0123456789' });
+    const refreshFrame = transport.lastRequest('agent.refresh');
+    expect(refreshFrame).toBeDefined();
+    expect((refreshFrame as { params: Record<string, unknown> }).params).toMatchObject({
+      refreshToken: 'old-refresh-token-0123456789',
+    });
+    respond(transport, refreshFrame as Record<string, unknown>, {
+      agentId: 'agt_1',
+      token: freshToken,
+      role: 'agent',
+      expiresAt: 100,
+      workspaceId: 'default',
+      refreshToken: 'new-refresh-token-0123456789',
+      refreshExpiresAt: 200,
+    });
+
+    // Binding the session is a second round-trip: refresh alone would leave
+    // `message.send` unauthenticated on this socket.
+    await delay(0);
+    const bind = transport.lastRequest('agent.authenticate');
+    expect(bind).toBeDefined();
+    expect((bind as { params: Record<string, unknown> }).params).toMatchObject({
+      agentId: 'agt_1',
+      token: freshToken,
+    });
+    respond(transport, bind as Record<string, unknown>, {
+      agentId: 'agt_1',
+      token: freshToken,
+      role: 'agent',
+      expiresAt: 100,
+    });
+
+    const result = await refreshed;
+    expect(result.refreshToken).toBe('new-refresh-token-0123456789');
+    expect(client.token).toBe(freshToken);
+    client.close();
+  });
+
   it('maps -32007 to VersionConflictError with task context', async () => {
     const factory = new MockFactory();
     const client = new AgentMeshClient({

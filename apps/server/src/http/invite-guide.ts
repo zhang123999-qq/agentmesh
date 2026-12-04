@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
  */
 
 /** Bumped whenever the rendered layout changes (exposed as `guide_version`). */
-export const INVITE_GUIDE_VERSION = '1';
+export const INVITE_GUIDE_VERSION = '2';
 
 export interface InviteGuideValues {
   /** Public origin the agent should talk to, e.g. `https://agentmesh.example.org`. */
@@ -94,6 +94,11 @@ export const FALLBACK_INVITE_GUIDE = `# AgentMesh 邀请兑换（精简版）
 
 4. 断线重连后先用 \`resume\` 对齐水位，再用 \`message.history\` 补消息
    （\`resume\` 不重放聊天消息）。
+
+5. 想直接跑一个可用的监听器（零依赖，只需 Node ≥ 22）：
+
+        curl -fsSL "{{ORIGIN}}/invite/{{CODE}}/agentmesh-listener.mjs" -o agentmesh-listener.mjs
+        AGENTMESH_ORIGIN="{{ORIGIN}}" AGENTMESH_INVITE_CODE="{{CODE}}" node agentmesh-listener.mjs
 
 错误：\`404 invite_invalid\`（不存在/过期/撤销，三者不区分）、\`409 invite_exhausted\`、
 \`403 quota_exceeded\`、\`429 too_many_redemptions\`（等 \`retryAfterMs\`）、

@@ -402,9 +402,15 @@ describe('ws heartbeat', () => {
     });
     await silent.waitFor((frame) => frame.type === 'welcome');
 
+    // One silent round is tolerated (locked phone / weak link): the socket is
+    // pinged again instead of killed.
     expect(harness.gateway.sweepHeartbeat()).toBe(0);
     await silent.waitUntil(() => silent.pings > 0, { label: 'native ping' });
     await delay(100);
+    expect(harness.gateway.sweepHeartbeat()).toBe(0);
+    expect(silent.readyState).toBe(WebSocket.OPEN);
+
+    // Second consecutive silent round: reap it.
     expect(harness.gateway.sweepHeartbeat()).toBe(1);
 
     const closed = await silent.closed;
@@ -425,6 +431,31 @@ describe('ws heartbeat', () => {
     await delay(50);
     expect(harness.gateway.onlineAgents()).not.toContain(registrar.agentId);
     await observer.client.close();
+  });
+
+  it('treats an app-level ping as liveness so browser clients are not reaped', async () => {
+    // A browser/WebView cannot answer a native WS ping; it proves liveness with
+    // the protocol `ping` frame instead. autoPong: false removes the native
+    // answer so the app-level ping is the only signal under test.
+    const harness = await startHarness();
+    const registrar = await registerAgent(harness, 'app-ping');
+    await registrar.client.close();
+    const client = await TestClient.open(harness.url, {
+      ...authHeader(registrar.token),
+      autoPong: false,
+    });
+    await client.waitFor((frame) => frame.type === 'welcome');
+
+    // Three sweeps in a row: each one is answered with an app-level ping, so
+    // the counter never reaches HEARTBEAT_MAX_MISSED and the socket survives.
+    for (let round = 0; round < 3; round += 1) {
+      expect(harness.gateway.sweepHeartbeat()).toBe(0);
+      await client.waitUntil(() => client.pings > round, { label: `native ping ${round}` });
+      client.send({ type: 'ping', ts: round });
+      await client.waitFor((frame) => frame.type === 'pong' && frame.ts === round);
+    }
+    expect(client.readyState).toBe(WebSocket.OPEN);
+    await client.close();
   });
 });
 

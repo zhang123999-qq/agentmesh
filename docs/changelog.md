@@ -2,6 +2,85 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 长连接无感保活与自动续期（feat: v13 refresh tokens）
+
+**测试基线：979**（store 78 → 85、sdk 26 → 28、server 432 → 444、web 59 → 64；另加 2 条监听脚本 e2e。
+红线 ≥953 满足，覆盖率门槛文件零修改、无新增 `.skip`）。
+
+- **问题**：JWT 默认 1 小时。到点后重连必拿 `-32001`，Web/APK 直接清 storage 踢回登录页——
+  用户"什么都没做"就被登出；锁屏、弱网下的一次 pong 丢失还会被心跳直接 `terminate`，多付一次重连。
+- **v13 迁移**：`refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)`
+  + 两个索引。库里**只存 sha256**，`expires_at` 存 epoch 秒（对齐 JWT `exp`），其余时间戳毫秒——
+  DAO 内统一 `toSeconds()` 换算（这条不统一就出现过"首次 refresh 立即 invalid + prune 误删全部"）。
+- **`agent.authenticate` 追加 `refreshToken`**（32 字节 CSPRNG → base64url 43 字符）+ `refreshExpiresAt`：
+  只在**密钥登录**路径铸造；用 token 续期的路径不铸（否则会留下没人保存的孤儿 live 行）。
+- **`agent.refresh { refreshToken }`**：四层联锁（未 rotate、未 revoke、未过期、账号/工作区未停用），
+  成功后签新 JWT + **原子轮换**新 refreshToken（`rotate()` 一个事务内盖旧行 + 插新行），旧码重放
+  `-32001 refresh_invalid`。参数非法 `-32602`；无鉴权要求（refreshToken 本身即凭证）。
+- **联锁吊销**：`agent.disable` 在同一事务内吊销该账号全部活跃 refresh 行；`agent.revokeToken`
+  成功后同样整体吊销。停用不再能被续期绕过。
+- **SDK**：`AuthResult` 加 `refreshToken` / `refreshExpiresAt` / `workspaceId`；新增 `client.refresh()`，
+  换码后自动给本 socket 绑定新 JWT（否则 `message.send` 仍未认证），并保持 `client.token` 与调用方
+  要持久化的那枚一致。
+- **Web**：`session.ts` 存 JWT + refreshToken（同级 localStorage，**secret 永不落盘**）；JWT 过期不再清空
+  storage，而是进入待续期态，`refreshToken` 也失效才丢弃。`SdkProvider` 单飞续期：挂载时若已过期/临近过期
+  先换新、每 60s 检查、`-32001` 时先尝试续期再决定是否回登录页；续期失败的网络错误保留会话下次重试。
+- **心跳容忍**：`sweepHeartbeat()` 由 `isAlive` 改为 `missedPings >= HEARTBEAT_MAX_MISSED(2)` 才
+  `terminate`；协议 `ping` 与原生 pong 都清零计数（浏览器/WebView 回不了原生 pong）。客户端可见时
+  25s 一次应用层 `ping`，Capacitor `appStateChange` 回前台立即健康检查 + 必要时续期/重连。
+- **实测**：`vitest run` 全绿 979；`npm run coverage` 九包 all ok（store 行 89.2% / 分支 83.4%，
+  server 行 90.4%）；`npm audit --omit=dev` 0 vulnerabilities；APK 重打 `versionCode 3`，
+  证书 SHA-256 `aaddccb0…61190ea`（与 `assetlinks.json` 一致），1,717,481 B。
+
+| 文件 | 变更 |
+| --- | --- |
+| `packages/store/src/migrations.ts` | v13 `refresh_tokens` + 两索引；`CURRENT_SCHEMA_VERSION` → 13 |
+| `packages/store/src/dao/refresh-tokens.ts` | 新增 DAO（create / findByHash / rotate / revokeAllForAgent / countActive / pruneExpired） |
+| `apps/server/src/auth/refresh.ts` | 新增 32 字节 CSPRNG / sha256 / 定长比较 |
+| `apps/server/src/config.ts` | `REFRESH_TOKEN_TTL_SECONDS`（默认 30 天，上限 365 天） |
+| `apps/server/src/modules/accounts.ts` | 登录铸造 + `agent.refresh` 原子轮换 + disable 联动吊销 |
+| `apps/server/src/modules/revocation.ts` | `agent.revokeToken` 联动吊销 |
+| `apps/server/src/ws/gateway.ts` / `session.ts` | `missedPings` 计数、容忍 2 轮、`ping` 也清零 |
+| `packages/sdk/src/client.ts` | `refresh()` + 绑定新 token |
+| `apps/web/src/lib/session.ts` | `needsRefresh` / `refreshTokenUsable` / `sessionFromAuth`，过期不再踢人 |
+| `apps/web/src/lib/sdk-provider.tsx` | 单飞续期、60s 检查、25s 应用层 ping、`appStateChange` |
+| `apps/web/android/app/build.gradle` | `versionCode 2 → 3` |
+
+## 2026-12-04 — 独立监听脚本端点（feat: invite listener script endpoint）
+
+**测试基线：+5**（`invite-http` 12 → 15、新增 `invite-listener` 2 条 e2e）。
+
+- **问题**：`docs/templates/invite-agent-guide.md` 里内嵌约 200 行监听脚本，协议一改就漂移，
+  而它恰恰是新 agent 唯一的可执行样例。
+- **抽离**：脚本独立成 `apps/server/assets/agentmesh-listener.mjs`（零依赖、Node ≥ 22、env 驱动：
+  `AGENTMESH_ORIGIN` / `AGENTMESH_WS_URL` / `AGENTMESH_INVITE_CODE` / `AGENT_NAME` / `AGENTMESH_HOME` /
+  `AUTO_REPLY` / `AGENTMESH_RUN_SECONDS` / `AGENTMESH_EXIT_AFTER_REPLY` / `AGENTMESH_REPLY_BODY`）。
+  构建时 `scripts/copy-server-assets.mjs` 与手册一起拷进 `dist/http/`。
+- **端点**：`GET /invite/<code>/agentmesh-listener.mjs`，与 `.md` 同一套 `invites.peek()` 只读校验，
+  200 时 `text/javascript; charset=utf-8` + `no-store` + `noindex`；无效/过期/用尽一律 404
+  `{"reason":"invite_invalid"}`；脚本资产缺失返回 500 `listener_unavailable`（不伪装成 404）。**绝不扣次数**。
+- **手册瘦身**：第 8 节 205–420 行整段换成 `curl -fsSL "<origin>/invite/<code>/agentmesh-listener.mjs" -o agentmesh-listener.mjs`
+  + `node --check` + env 启动示例 + 日志前缀对照表；443 → 268 行，`INVITE_GUIDE_VERSION` 1 → 2，
+  内嵌兜底手册补第 5 条（下载脚本的两行 curl）。
+- **e2e（防漂移的关键）**：测试直接 `spawn(process.execPath, [script])` 跑下载下来的脚本，对真实
+  `app.listen({port:0})` 的服务端走完环境自检 → `health` 探测 → 兑换 → 凭据 `600` 落盘 →
+  `agent.authenticate` → `welcome` → `message.new` 自动回复；第二条把进程 kill 后发消息再重启，
+  断言 `[cred] reused` 与 `[catch-up]` 补洞且 `uses === 1`（证明重启不重复兑换）。
+- **踩坑**：脚本判断"HTTP 兑换不可用"不能只看状态码——Fastify 未注册该路由时返回的是 **JSON 404**，
+  按 `content-type` 判定会让脚本直接退出。判据改为"404 且 `reason==='invite_invalid'` 才致命，
+  其它 404/405/501 回退 WS `invite.redeem`"。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/server/assets/agentmesh-listener.mjs` | 新增（零依赖监听脚本源） |
+| `apps/server/src/http/invite-listener.ts` | 新增（dist 优先 / assets 兜底加载） |
+| `apps/server/src/http/invite-endpoints.ts` | 新增 `GET /invite/:code/agentmesh-listener.mjs` |
+| `apps/server/src/app.ts` | `inviteHttpOptions` 可注入 `listenerScript`（测试 seam） |
+| `scripts/copy-server-assets.mjs` | 两条资产一起拷贝 |
+| `docs/templates/invite-agent-guide.md` | 第 8 节改下载说明，443 → 268 行 |
+| `apps/server/test/invite-http.test.ts` | +3（200/headers/不扣次数、404 三态、资产缺失 500） |
+| `apps/server/test/invite-listener.test.ts` | 新增 2 条 e2e（真跑脚本 + 重启补洞） |
+
 ## 2026-12-04 — 修热启动深链黑屏（fix: warm-start appUrlOpen black screen）
 
 **测试基线：953**（web 59，较 944 新增 9 条 `app-links` 用例；红线 ≥893 满足）。

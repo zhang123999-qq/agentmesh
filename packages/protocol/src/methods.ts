@@ -15,6 +15,7 @@ export const METHODS = {
   agent: {
     register: 'agent.register',
     authenticate: 'agent.authenticate',
+    refresh: 'agent.refresh',
     list: 'agent.list',
     revokeToken: 'agent.revokeToken',
     disable: 'agent.disable',
@@ -64,6 +65,7 @@ export type MethodGroups = typeof METHODS;
 export const METHOD_NAMES = [
   METHODS.agent.register,
   METHODS.agent.authenticate,
+  METHODS.agent.refresh,
   METHODS.agent.list,
   METHODS.agent.revokeToken,
   METHODS.agent.disable,

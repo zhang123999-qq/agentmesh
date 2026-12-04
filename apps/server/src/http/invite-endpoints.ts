@@ -4,6 +4,7 @@ import type { Logger } from 'pino';
 
 import type { InvitesService } from '../modules/invites.js';
 import { FALLBACK_INVITE_GUIDE, loadInviteGuideTemplate, renderInviteGuide } from './invite-guide.js';
+import { loadListenerScript } from './invite-listener.js';
 
 /**
  * P3 self-service invite endpoints, meant to sit behind the `/invite/` proxy
@@ -11,10 +12,13 @@ import { FALLBACK_INVITE_GUIDE, loadInviteGuideTemplate, renderInviteGuide } fro
  *
  * - `GET  /invite/<code>.md` — read-only, never spends a seat; returns the
  *   rendering of `docs/templates/invite-agent-guide.md` for that code.
+ * - `GET  /invite/<code>/agentmesh-listener.mjs` — read-only, never spends a
+ *   seat; returns the zero-dependency listener script as `text/javascript`, so
+ *   an agent can `curl` it and run it without cloning the repo.
  * - `POST /invite/<code>`    — atomic redemption (`application/json` only),
  *   returns the credentials once, exactly like `invite.redeem` over WS.
  *
- * Both routes exist so an agent holding nothing but a URL can bootstrap itself
+ * The routes exist so an agent holding nothing but a URL can bootstrap itself
  * with `curl`; the JSON-RPC path stays available and shares the same seat.
  */
 export interface InviteHttpOptions {
@@ -31,6 +35,8 @@ export interface InviteHttpOptions {
   readonly logger?: Logger;
   /** Test seam: render this template instead of reading it from disk. */
   readonly guideTemplate?: string;
+  /** Test seam: serve this script instead of reading it from disk. */
+  readonly listenerScript?: string;
 }
 
 /** Invite codes are base64url (18 random bytes); anything else cannot exist. */
@@ -171,6 +177,29 @@ export function registerInviteHttpRoutes(
 
     reply.header('content-type', 'text/markdown; charset=utf-8');
     return reply.code(200).send(markdown);
+  });
+
+  app.get('/invite/:code/agentmesh-listener.mjs', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    reply.header('x-robots-tag', 'noindex, nofollow');
+
+    const code = readCode(request.params);
+    // Same uniform 404 as the guide: only a spendable seat may fetch the script.
+    if (code === undefined || options.invites.peek(code) === undefined) {
+      return reply.code(404).send({ reason: 'invite_invalid' });
+    }
+
+    const script = options.listenerScript ?? loadListenerScript();
+    if (script === undefined || script.length === 0) {
+      options.logger?.error({
+        msg: 'invite.listener.script_missing',
+        hint: 'expected apps/server/assets/agentmesh-listener.mjs copied into dist/http',
+      });
+      return reply.code(500).send({ reason: 'listener_unavailable' });
+    }
+
+    reply.header('content-type', 'text/javascript; charset=utf-8');
+    return reply.code(200).send(script);
   });
 
   app.post('/invite/:code', async (request, reply) => {

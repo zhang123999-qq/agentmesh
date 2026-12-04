@@ -25,7 +25,7 @@ describe('maintenance CLIs', () => {
         version: number;
         targetVersion: number;
       };
-      expect(first.applied).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(first.applied).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       expect(first.version).toBe(CURRENT_SCHEMA_VERSION);
       expect(first.targetVersion).toBe(CURRENT_SCHEMA_VERSION);
 

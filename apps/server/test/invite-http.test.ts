@@ -137,6 +137,69 @@ describe('GET /invite/<code>.md', () => {
   });
 });
 
+describe('GET /invite/<code>/agentmesh-listener.mjs', () => {
+  it('serves the standalone script as text/javascript and spends no seat', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'coder' });
+
+    const first = await app.inject({ method: 'GET', url: `/invite/${code}/agentmesh-listener.mjs` });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(first.headers['cache-control']).toBe('no-store');
+    // The bytes are the source file, not a rendered template: no placeholders.
+    expect(first.body).toContain('AGENTMESH_INVITE_CODE');
+    expect(first.body).toContain('[catch-up]');
+    expect(first.body).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+
+    // Read-only twice, and the seat is still redeemable afterwards.
+    const second = await app.inject({ method: 'GET', url: `/invite/${code}/agentmesh-listener.mjs` });
+    expect(second.statusCode).toBe(200);
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+
+    const redeem = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'script-reader' },
+    });
+    expect(redeem.statusCode).toBe(200);
+  });
+
+  it('answers 404 invite_invalid for unknown and spent codes', async () => {
+    const { app, invite } = makeHarness();
+
+    const unknown = await app.inject({ method: 'GET', url: '/invite/nope/agentmesh-listener.mjs' });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toEqual({ reason: 'invite_invalid' });
+
+    const spentCode = invite();
+    await app.inject({ method: 'POST', url: `/invite/${spentCode}`, payload: { name: 'spent' } });
+    const spent = await app.inject({
+      method: 'GET',
+      url: `/invite/${spentCode}/agentmesh-listener.mjs`,
+    });
+    expect(spent.statusCode).toBe(404);
+    expect(spent.json()).toEqual({ reason: 'invite_invalid' });
+  });
+
+  it('reports a missing asset instead of pretending the code is invalid', async () => {
+    // Deployment bug (asset not copied into dist): never masquerade as 404,
+    // otherwise an operator would chase a nonexistent invite problem.
+    const app = buildServer({
+      config: testConfig(),
+      logger: silentLogger(),
+      store: openStore(':memory:'),
+      inviteHttpOptions: { listenerScript: '' },
+    });
+    apps.push(app);
+    app.store!.repos.channels.create({ id: 'chn_ops', name: 'ops' });
+    const code = app.invites!.create({ preset: 'coder', channelIds: ['chn_ops'] }, 'agt_admin').code;
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}/agentmesh-listener.mjs` });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ reason: 'listener_unavailable' });
+  });
+});
+
 describe('POST /invite/<code>', () => {
   it('redeems once and returns the credentials', async () => {
     const { app, invite } = makeHarness();

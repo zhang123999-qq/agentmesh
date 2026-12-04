@@ -45,6 +45,16 @@ export interface AuthResult {
   readonly expiresAt: number;
   /** Present only on registration (plaintext credential, shown once). */
   readonly secret?: string;
+  /**
+   * Long-lived credential for silent re-auth (v13). Returned by
+   * `agent.authenticate` and `agent.refresh`; single-use, so the caller must
+   * persist the new value after every refresh.
+   */
+  readonly refreshToken?: string;
+  /** Epoch seconds when `refreshToken` expires. */
+  readonly refreshExpiresAt?: number;
+  /** Tenant of the identity (present on `agent.refresh`). */
+  readonly workspaceId?: string;
 }
 
 export interface AccountView {

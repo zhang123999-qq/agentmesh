@@ -46,11 +46,18 @@ import {
   METHODS,
   ProtocolError,
   agentDisableParamsSchema,
+  agentRefreshParamsSchema,
   isAccountRole,
 } from '@agentmesh/protocol';
 import { aggregateIdOf } from '@agentmesh/core';
 import type { EventStore } from '@agentmesh/core';
-import type { Account, AccountsDao, AgentMeshDatabase, WorkspacesDao } from '@agentmesh/store';
+import type {
+  Account,
+  AccountsDao,
+  AgentMeshDatabase,
+  RefreshTokensDao,
+  WorkspacesDao,
+} from '@agentmesh/store';
 import { withTransaction } from '@agentmesh/store';
 
 import {
@@ -59,6 +66,7 @@ import {
   MAX_SECRET_LENGTH,
   secretHashMatches,
 } from '../auth/credentials.js';
+import { generateRefreshToken, hashRefreshToken } from '../auth/refresh.js';
 import {
   AuthFailureLimiter,
   type AuthRateLimitConfig,
@@ -67,7 +75,7 @@ import type { AuthContext, Role } from '../auth/roles.js';
 import { ACCOUNT_LIST_ROLES, WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
 import type { TokenService } from '../auth/token.js';
 import type { HandlerRegistry } from '../registry.js';
-import type { RegisterMode } from '../config.js';
+import { DEFAULT_REFRESH_TOKEN_TTL_SECONDS, type RegisterMode } from '../config.js';
 
 /** Longest accepted account name / owner / skill label. */
 const MAX_LABEL_LENGTH = 64;
@@ -117,6 +125,15 @@ export interface AccountsModuleOptions {
    * socket (and the channel pushes flowing to it) until the token expires.
    */
   readonly onAccountDisabled?: (agentId: string, workspaceId: string) => void;
+  /**
+   * Refresh-token store (v13). When present, `agent.authenticate` also returns a
+   * long-lived `refreshToken` and `agent.refresh` becomes available. Omitting it
+   * keeps the pre-v13 wire shape (token only), which is what several unit tests
+   * and embedders rely on.
+   */
+  readonly refreshTokens?: RefreshTokensDao;
+  /** Refresh-token lifetime in seconds (config: `REFRESH_TOKEN_TTL_SECONDS`). */
+  readonly refreshTtlSeconds?: number;
 }
 
 export interface RegisterAccountInput {
@@ -175,6 +192,15 @@ export interface AuthenticatedAccount {
   readonly role: Role;
   /** Epoch seconds when `token` expires (convenience for clients). */
   readonly expiresAt: number;
+  /**
+   * Long-lived credential for silent re-auth (v13). Present when the module has
+   * a refresh store; single-use — every `agent.refresh` returns a new one.
+   */
+  readonly refreshToken?: string;
+  /** Epoch seconds when `refreshToken` expires. */
+  readonly refreshExpiresAt?: number;
+  /** Tenant the identity belongs to (set by `agent.refresh`, v13). */
+  readonly workspaceId?: string;
 }
 
 /**
@@ -462,6 +488,8 @@ export class AccountsService {
   readonly #registerLimiter: RegistrationLimiter;
   readonly #workspaces: WorkspacesDao | undefined;
   readonly #registerMode: RegisterMode;
+  readonly #refreshTokens: RefreshTokensDao | undefined;
+  readonly #refreshTtlSeconds: number;
 
   constructor(options: AccountsModuleOptions) {
     this.#db = options.db;
@@ -482,6 +510,8 @@ export class AccountsService {
       new RegistrationLimiter({ ...options.registerRateLimit, clock: this.#clock });
     this.#workspaces = options.workspaces;
     this.#registerMode = options.registerMode ?? 'open';
+    this.#refreshTokens = options.refreshTokens;
+    this.#refreshTtlSeconds = options.refreshTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
   }
 
   /** The authenticate throttler (exposed for diagnostics/tests). */
@@ -828,10 +858,102 @@ export class AccountsService {
       workspaceId: account.workspaceId,
     });
 
-    return this.#authenticateAs(
-      { agentId: account.id, role: account.role },
-      account.workspaceId,
+    const authenticated = await this.#authenticateAs(
+        { agentId: account.id, role: account.role },
+        account.workspaceId,
+      );
+    // A token-based re-auth (`refreshFrom`) already proves the client holds a
+    // long-lived credential; minting another refresh row there would leave a
+    // second live credential nobody persists. Only the secret path issues one.
+    return options.refreshFrom === undefined
+      ? this.#withRefreshToken(authenticated, account.workspaceId)
+      : authenticated;
+  }
+
+  /**
+   * `agent.refresh` (v13): trade a refresh token for a new access token **and**
+   * a new refresh token.
+   *
+   * ## The four interlocks
+   *
+   * A refresh succeeds only when all of these hold, in this order — any failure
+   * is the same opaque `-32001 refresh_invalid`, so the response cannot be used
+   * to probe which condition tripped:
+   *
+   * 1. the hash resolves to a row (unknown → invalid);
+   * 2. the row is neither rotated nor revoked (replay → invalid);
+   * 3. the row is not past `expires_at`;
+   * 4. the account still exists, is not disabled, and its workspace is live.
+   *
+   * Rotation itself is atomic (`RefreshTokensDao.rotate`): the old row is
+   * stamped `rotated_at` and the successor inserted in one transaction. If the
+   * conditional UPDATE loses a race, the caller gets `refresh_invalid` rather
+   * than two live tokens from one plaintext.
+   */
+  async refresh(input: { readonly refreshToken: string }): Promise<AuthenticatedAccount> {
+    const invalid = (): ProtocolError =>
+      new ProtocolError(JsonRpcErrorCode.Unauthorized, 'Invalid refresh token', {
+        reason: 'refresh_invalid',
+      });
+    const dao = this.#refreshTokens;
+    if (dao === undefined) throw invalid();
+
+    const tokenHash = hashRefreshToken(input.refreshToken);
+    const now = this.#clock();
+    const row = dao.findByHash(tokenHash);
+    if (row === undefined) throw invalid();
+    if (row.rotatedAt !== null || row.revokedAt !== null) throw invalid();
+    if (row.expiresAt <= Math.floor(now / 1000)) throw invalid();
+
+    const account = this.#accounts.getAnyWorkspace(row.agentId);
+    if (account === undefined) throw invalid();
+    const workspaceId = account.workspaceId;
+    const workspace = this.#workspaces?.get(workspaceId);
+    if (workspace !== undefined && workspace.disabledAt !== null) {
+      throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'workspace is disabled');
+    }
+    if (account.disabledAt !== null) {
+      throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account is disabled', {
+        reason: 'account_disabled',
+        disabledAt: account.disabledAt,
+      });
+    }
+
+    const nextPlaintext = generateRefreshToken();
+    const nextExpiresAt = Math.floor(now / 1000) + this.#refreshTtlSeconds;
+    const rotated = dao.rotate(
+      tokenHash,
+      {
+        tokenHash: hashRefreshToken(nextPlaintext),
+        agentId: account.id,
+        workspaceId,
+        expiresAt: nextExpiresAt,
+      },
+      now,
     );
+    if (!rotated) throw invalid();
+
+    // Same watermark event as a normal login: the reducer's "last seen" is a
+    // session fact, and a silence-refreshed client is still authenticated.
+    this.#events.append({
+      aggregateId: aggregateIdOf('account', account.id),
+      type: 'account.authenticated',
+      payload: { agentId: account.id, at: now },
+      ts: now,
+      workspaceId,
+    });
+
+    const authenticated = await this.#authenticateAs(
+      { agentId: account.id, role: account.role },
+      workspaceId,
+    );
+    return {
+      ...authenticated,
+      workspaceId,
+      role: account.role,
+      refreshToken: nextPlaintext,
+      refreshExpiresAt: nextExpiresAt,
+    };
   }
 
   /**
@@ -901,6 +1023,10 @@ export class AccountsService {
       if (!this.#accounts.disable(target.id, at, target.workspaceId)) {
         throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
       }
+      // Revoking inside the same transaction is what makes "disabled" irreversible
+      // at the credential level: a client that still holds a live JWT cannot
+      // outlive enforcement by refreshing, because every refresh row is dead.
+      this.#refreshTokens?.revokeAllForAgent(target.id, at);
       this.#events.append({
         aggregateId: aggregateIdOf('account', target.id),
         type: 'account.disabled',
@@ -943,6 +1069,32 @@ export class AccountsService {
       role: identity.role,
       expiresAt: this.#tokens.expirationFor(),
     };
+  }
+
+  /**
+   * Attach a freshly minted refresh token to an authentication result.
+   *
+   * Minting on every `agent.authenticate` (not only the first) is deliberate: a
+   * client that lost its storage re-logs-in with the secret and immediately
+   * gets a new long-lived credential, without revoking sessions on other
+   * devices. Rows are single-use and expire, so the table stays bounded by
+   * "one live row per client" plus rotated history.
+   */
+  #withRefreshToken(
+    result: AuthenticatedAccount,
+    workspaceId: string,
+  ): AuthenticatedAccount {
+    const dao = this.#refreshTokens;
+    if (dao === undefined) return result;
+    const plaintext = generateRefreshToken();
+    const expiresAt = Math.floor(this.#clock() / 1000) + this.#refreshTtlSeconds;
+    dao.create({
+      tokenHash: hashRefreshToken(plaintext),
+      agentId: result.agentId,
+      workspaceId,
+      expiresAt,
+    });
+    return { ...result, refreshToken: plaintext, refreshExpiresAt: expiresAt };
   }
 }
 
@@ -1033,6 +1185,26 @@ export function registerAccountsModule(
       return result;
     },
     { description: 'Exchange agent credentials for a fresh access token' },
+  );
+
+  registry.registerHandler(
+    METHODS.agent.refresh,
+    async (ctx, params) => {
+      // Deliberately no `requireRole`: the refresh token *is* the credential.
+      // Requiring a JWT here would defeat the purpose (the JWT is what expired).
+      const parsed = agentRefreshParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'agent.refresh params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = await service.refresh(parsed.data);
+      ctx.logger.info({ agentId: result.agentId, msg: 'account.refreshed' });
+      return result;
+    },
+    { description: 'Rotate a refresh token into a fresh access token' },
   );
 
   registry.registerHandler(

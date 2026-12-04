@@ -24,11 +24,18 @@ import type { TokenRevocationRegistry } from '../auth/revocation.js';
 import { WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
 import type { TokenService } from '../auth/token.js';
 import type { HandlerRegistry } from '../registry.js';
+import type { RefreshTokensDao } from '@agentmesh/store';
 
 export interface RevocationModuleOptions {
   readonly tokens: TokenService;
   readonly revocations: TokenRevocationRegistry;
   readonly logger?: Logger;
+  /**
+   * Refresh-token store (v13). Revoking an access token must also kill the
+   * ability to mint a new one, otherwise a "revoked" client refreshes five
+   * minutes later and is back in business.
+   */
+  readonly refreshTokens?: RefreshTokensDao;
 }
 
 export function registerRevocationModule(
@@ -68,11 +75,16 @@ export function registerRevocationModule(
       }
 
       options.revocations.revoke(jti, expiresAt, verified.workspaceId);
+      // Kill the account's refresh tokens too: the point of revoking a token is
+      // to end that client's access, and a live refresh row would hand it a new
+      // JWT within the hour. Scoped to the per-agent rows of this workspace.
+      const revokedRefresh = options.refreshTokens?.revokeAllForAgent(verified.agentId) ?? 0;
       // Log jti + agentId (jti is a random opaque id, safe to log); never the token.
       options.logger?.info?.({
         agentId: verified.agentId,
         jti,
         expiresAt,
+        revokedRefresh,
         msg: 'token.revoked',
       });
       return { revoked: true, jti, expiresAt };

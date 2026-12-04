@@ -234,10 +234,10 @@ npm run build && npm test
 | US-024 | **完成（本地验证）** | presence 按 workspace 分片：`#connections` 分片、online/offline 广播按 workspace 过滤；Web events 流天然只收本租户 |
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 
-测试基线：**953**（2026-12-04）
-（adapters 116 / core 55 / mock-agents 1 / protocol 152 / sdk 26 / store 78 / cli 34 / server 432 / web 59；
+测试基线：**979**（2026-12-04）
+（adapters 116 / core 55 / mock-agents 1 / protocol 152 / sdk 28 / store 85 / cli 34 / server 444 / web 64；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
-schema 版本：**v12**（邀请码与停用账号）。RPC **31/31**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+schema 版本：**v13**（邀请码、停用账号、refresh_tokens）。RPC **32/32**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；当前行覆盖约 88%
 （按包明细见 [status.md](status.md)）。
@@ -249,7 +249,7 @@ schema 版本：**v12**（邀请码与停用账号）。RPC **31/31**。可观�
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话） |
+| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.refresh`（v13，refreshToken 换新 JWT + 新 refreshToken，原子轮换） / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话，同时吊销全部 refreshToken） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，一次性码换 `agentId`+`secret`） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
 | message | `message.send` / `message.history` |
@@ -473,4 +473,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-12-04，对应测试基线 953、schema v12、RPC 31/31（另含 `/invite/*` 两条 HTTP 自助入口）*
+*文档版本：2026-12-04，对应测试基线 979、schema v13、RPC 32/32（另含 `/invite/*` 三条 HTTP 自助入口）*

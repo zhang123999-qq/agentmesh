@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSdk } from '@/lib/sdk-provider';
-import { saveSession } from '@/lib/session';
+import { saveSession, sessionFromAuth } from '@/lib/session';
 import { useToast } from '@/lib/toast';
 import { mapLoginError } from '@/lib/admin-errors';
 import { resolveWsUrl } from '@/lib/ws-url';
@@ -81,7 +81,8 @@ export default function LoginPage() {
       // Persist the issued JWT so a refresh restores the login instead of
       // dropping it (the secret itself is never stored).
       if (result.token !== undefined) {
-        saveSession({ token: result.token, agentId: result.agentId, role: result.role });
+        const stored = sessionFromAuth(result);
+        if (stored !== null) saveSession(stored);
       }
       showToast(`登录成功：${result.agentId}`, 'success');
       router.push(redirectTo);

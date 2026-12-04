@@ -2,20 +2,36 @@
  * Persisted admin login session for the web console.
  *
  * The login page stores the JWT the server issued (`agent.authenticate`
- * returns it) in `localStorage` together with the identity it was issued
- * to; `SdkProvider` restores it on mount so a refresh no longer drops the
- * login. Only the short-lived JWT is stored — never the agent secret.
+ * returns it) in `localStorage` together with the identity it was issued to;
+ * `SdkProvider` restores it on mount so a refresh no longer drops the login.
  *
- * Security note: like any SPA token storage, this is readable by page JS.
- * The console ships no third-party scripts, and the token is short-lived
- * and revocable (revocation also closes the live session, so a stored
- * revoked token fails fast on restore and is discarded).
+ * Two credentials are stored, and the agent **secret is never one of them**:
+ *
+ * - `token` — the short-lived JWT (1h by default);
+ * - `refreshToken` + `refreshExpiresAt` — the long-lived, single-use rotation
+ *   credential (30 days by default, v13).
+ *
+ * Why a refresh token in `localStorage` at all: the JWT expiring used to kick
+ * the user to the login page even though nothing was wrong. Now an expired JWT
+ * only puts the session in a "needs refresh" state — {@link needsRefresh} and
+ * {@link refreshTokenUsable} decide — and `SdkProvider` silently rotates it.
+ * The session is cleared only when the refresh token is also unusable (expired,
+ * revoked, or the server rejects it).
+ *
+ * Security note: like any SPA token storage, this is readable by page JS. The
+ * refresh token is single-use and rotated on every use, so a copied value is
+ * detectable (the legitimate client's next refresh fails) and revocable
+ * (`agent.disable` / `agent.revokeToken` kill every row).
  */
 
 export interface StoredSession {
   readonly token: string;
   readonly agentId: string;
   readonly role: string;
+  /** v13: long-lived rotation credential. Absent on pre-v13 stored sessions. */
+  readonly refreshToken?: string;
+  /** Epoch seconds. Absent when `refreshToken` is absent. */
+  readonly refreshExpiresAt?: number;
 }
 
 export interface TokenClaims {
@@ -25,6 +41,9 @@ export interface TokenClaims {
 }
 
 export const SESSION_STORAGE_KEY = 'agentmesh.session.v1';
+
+/** Refresh this long before the JWT actually expires (5 minutes). */
+export const REFRESH_LEAD_SECONDS = 300;
 
 /** Minimal storage surface (localStorage in the browser, a fake in tests). */
 export type SessionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -55,10 +74,45 @@ export function decodeTokenClaims(token: string): TokenClaims | null {
   }
 }
 
+/** True when the access token is past its `exp` (or has no readable `exp`). */
+export function isSessionExpired(session: StoredSession, nowMs: number = Date.now()): boolean {
+  const claims = decodeTokenClaims(session.token);
+  if (claims?.exp === undefined) return false; // no exp → let the server decide
+  return claims.exp * 1000 <= nowMs;
+}
+
+/** True while the stored refresh token is still inside its own lifetime. */
+export function refreshTokenUsable(
+  session: StoredSession | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (session?.refreshToken === undefined) return false;
+  if (session.refreshExpiresAt === undefined) return true; // unknown: let the server judge
+  return session.refreshExpiresAt * 1000 > nowMs;
+}
+
 /**
- * Load the stored session, or `null` when there is none. A corrupt entry,
- * an identity mismatch against the token claims, or an expired token is
- * discarded (and cleared) instead of returned.
+ * "This session should be rotated now": expiring inside the lead window, or
+ * already expired but still recoverable via its refresh token.
+ */
+export function needsRefresh(
+  session: StoredSession | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (session === null) return false;
+  if (!refreshTokenUsable(session, nowMs)) return false;
+  const claims = decodeTokenClaims(session.token);
+  if (claims?.exp === undefined) return false;
+  return claims.exp * 1000 - nowMs <= REFRESH_LEAD_SECONDS * 1000;
+}
+
+/**
+ * Load the stored session, or `null` when there is none.
+ *
+ * Discarded (and cleared): corrupt JSON, an identity mismatch against the token
+ * claims, and an expired session whose refresh token is also gone/expired.
+ * Kept: an expired JWT that still has a live refresh token — that is the whole
+ * point of v13, the caller refreshes instead of bouncing to the login page.
  */
 export function loadSession(storage: SessionStorage | undefined = defaultStorage()): StoredSession | null {
   if (storage === undefined) return null;
@@ -86,17 +140,57 @@ export function loadSession(storage: SessionStorage | undefined = defaultStorage
     clearSession(storage);
     return null;
   }
-  const session = parsed as StoredSession;
+  const candidate = parsed as StoredSession;
+  const session: StoredSession = {
+    token: candidate.token,
+    agentId: candidate.agentId,
+    role: candidate.role,
+    ...(typeof candidate.refreshToken === 'string' && candidate.refreshToken.length > 0
+      ? { refreshToken: candidate.refreshToken }
+      : {}),
+    ...(typeof candidate.refreshExpiresAt === 'number'
+      ? { refreshExpiresAt: candidate.refreshExpiresAt }
+      : {}),
+  };
   const claims = decodeTokenClaims(session.token);
   if (claims === null || claims.agentId !== session.agentId || claims.role !== session.role) {
     clearSession(storage);
     return null;
   }
-  if (claims.exp !== undefined && claims.exp * 1000 <= Date.now()) {
+  if (isSessionExpired(session) && !refreshTokenUsable(session)) {
     clearSession(storage);
     return null;
   }
   return session;
+}
+
+/** The subset of `agent.authenticate` / `agent.refresh` results we persist. */
+export interface AuthLike {
+  readonly token?: string;
+  readonly agentId: string;
+  readonly role: string;
+  readonly refreshToken?: string;
+  readonly refreshExpiresAt?: number;
+}
+
+/**
+ * Build the storable session from an auth result. Returns `null` when the
+ * server did not issue a JWT (nothing to persist). A result without a
+ * refresh token is still stored — it just cannot be silently renewed.
+ */
+export function sessionFromAuth(result: AuthLike): StoredSession | null {
+  if (result.token === undefined || result.token.length === 0) return null;
+  return {
+    token: result.token,
+    agentId: result.agentId,
+    role: result.role,
+    ...(result.refreshToken !== undefined && result.refreshToken.length > 0
+      ? { refreshToken: result.refreshToken }
+      : {}),
+    ...(result.refreshExpiresAt !== undefined
+      ? { refreshExpiresAt: result.refreshExpiresAt }
+      : {}),
+  };
 }
 
 export function saveSession(

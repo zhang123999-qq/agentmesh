@@ -753,6 +753,8 @@ describe('HTTP transport wiring', () => {
       // P1: suspension + one-shot invites register alongside the account module.
       METHODS.agent.disable,
       METHODS.agent.list,
+      // v13: silent re-auth (refresh-token rotation).
+      METHODS.agent.refresh,
       METHODS.agent.register,
       // US-021D token revocation (registers with a store-wired server).
       METHODS.agent.revokeToken,

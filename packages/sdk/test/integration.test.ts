@@ -118,4 +118,79 @@ describe('SDK against the real server', () => {
     expect(subResult.includeDomainEvents).toBe(true);
     expect(subResult.types).toEqual(['task.bid.placed', 'message.created']);
   }, 15_000);
+
+  it('rotates its refresh token end to end and keeps the socket authenticated', async () => {
+    const { db, repos } = openStore(':memory:');
+    const app = await startServer({
+      config: loadConfig({
+        NODE_ENV: 'test',
+        PORT: '0',
+        HOST: '127.0.0.1',
+        DB_PATH: ':memory:',
+        JWT_SECRET: 'test-secret-value-1234567890',
+        LOG_LEVEL: 'silent',
+      }),
+      logger: createLogger({ level: 'silent' }),
+      store: { db, repos },
+    });
+    closers.push(async () => {
+      await app.close();
+      db.close();
+    });
+
+    const address = app.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    const client = new AgentMeshClient({
+      url: `ws://127.0.0.1:${port}/ws`,
+      transportFactory: nodeTransport,
+      autoReconnect: false,
+    });
+    closers.push(() => client.close());
+
+    await client.connect();
+    const registered = await client.register({ name: 'refresh-agent' });
+    expect(registered.agentId).toMatch(/^agt_/);
+
+    // A secret login mints the long-lived credential — but only on a socket
+    // that is not already bound (a token-based re-auth proves it holds one, so
+    // the server deliberately mints nothing there). Use a fresh socket, which
+    // is exactly what a real client does after a cold start.
+    const fresh = new AgentMeshClient({
+      url: `ws://127.0.0.1:${port}/ws`,
+      transportFactory: nodeTransport,
+      autoReconnect: false,
+    });
+    closers.push(() => fresh.close());
+    await fresh.connect();
+    const auth = await fresh.authenticate({
+      agentId: registered.agentId,
+      secret: registered.secret,
+    });
+    expect(auth.refreshToken).toBeDefined();
+    expect(auth.refreshToken?.length).toBe(43);
+    expect(auth.refreshExpiresAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    const firstRefreshToken = auth.refreshToken as string;
+
+    const rotated = await fresh.refresh({ refreshToken: firstRefreshToken });
+    expect(rotated.agentId).toBe(auth.agentId);
+    expect(rotated.token).not.toBe(auth.token);
+    expect(rotated.refreshToken).toBeDefined();
+    expect(rotated.refreshToken).not.toBe(firstRefreshToken);
+    expect(rotated.refreshExpiresAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+
+    // The new JWT is bound to this socket: an authenticated call still works.
+    expect(fresh.token).toBe(rotated.token);
+    const channels = await fresh.listChannels({ limit: 5 });
+    expect(Array.isArray(channels.channels)).toBe(true);
+
+    // The old refresh token was consumed by the rotation — replaying it must
+    // fail loudly rather than mint a second pair.
+    await expect(fresh.refresh({ refreshToken: firstRefreshToken })).rejects.toMatchObject({
+      code: -32001,
+    });
+
+    // The freshly rotated one is still good.
+    const second = await fresh.refresh({ refreshToken: rotated.refreshToken as string });
+    expect(second.refreshToken).not.toBe(rotated.refreshToken);
+  }, 15_000);
 });
