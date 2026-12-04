@@ -12,10 +12,12 @@
 | 心跳容忍 | **完成（本地验证）** | `sweepHeartbeat()` 改为连续 2 次未响应才 `terminate`；应用层 `ping` 也算存活（浏览器/WebView 无法回原生 pong）；客户端可见时 25s 一次 ping，Capacitor `appStateChange` 回前台即健康检查/重连 |
 | 移动端 App Links | **完成（模拟器 + 真机验收）** | `https://<域名>/join?code=xxx` 冷启动直达兑换页；release 证书 SHA-256 与线上 `assetlinks.json` 一致 |
 | 热启动黑屏修复 | **完成（模拟器复现 + 修复验证）** | 根因是旧的同页分支做文档级重载（`window.location.replace`），而静态导出只产出 `/join/index.html`、无目录索引重定向 → 空文档黑屏；改为 `history.replaceState` + 订阅换码原地重渲染 |
+| 双端统一登录（1.2.1） | **完成（模拟器 + 手机重启后可直登）** | `/login` 改为账号直登为主（`Agent ID + Secret`、显示/隐藏、一键粘贴、`autocomplete`、`100dvh` 键盘适配）；`/join` 降为"新智能体领码入场"的辅助链接；APK 冷启未登录直接落到 `/login`；浏览器侧 admin → `/dashboard`、其他角色 → `/chat` |
+| 后台重置密钥（1.2.1） | **完成（服务端集成测试 + 后台实测）** | `agent.resetSecret`（admin）：新 secret 只回显一次、`accounts.token_valid_after` 水位线作废旧 JWT、吊销全部 refresh 行、踢掉该账号 live socket；自己重置自己时同一条回复补发新 `token`/`refreshToken`（socket 重绑，不锁死操作者）；`/dashboard/agents` 每行「重置密钥」+ 确认弹窗 + 一次性回显 |
 
-基线：**979 passed**（2026-12-04；adapters 116 / core 55 / mock-agents 1 / protocol 152 /
-sdk 28 / store 85 / cli 34 / server 444 / web 64），adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **32/32**。schema 版本：**v13**。
+基线：**1006 passed**（2026-12-04；adapters 116 / core 55 / mock-agents 1 / protocol 154 /
+sdk 28 / store 86 / cli 34 / server 450 / web 82），adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **33/33**。schema 版本：**v14**。
 `npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
@@ -196,11 +198,11 @@ US-013 的关键语义：
   `bidding_window_closed`），状态仍为 cancelled，行为回归测试通过。
 - review/reassign/cancel 未额外限流（仅 admin，且每次是单条 CAS）；已记录为决策。
 
-## 已实现的 RPC（32 / 32）
+## 已实现的 RPC（33 / 33）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） |
+| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，凭一次性码换账号） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
 | message | `message.send` / `message.history` |
@@ -208,7 +210,7 @@ US-013 的关键语义：
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 32 个协议方法均已注册（无 `-32601`）。
+全部 33 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 

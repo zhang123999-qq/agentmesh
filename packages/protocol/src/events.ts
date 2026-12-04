@@ -66,6 +66,12 @@ export const DOMAIN_ONLY_EVENT_TYPES = [
   'account.registered',
   'account.authenticated',
   'account.disabled',
+  /**
+   * Credential rotation (`agent.resetSecret`). Logged, not pushed: it is an
+   * audit fact ("who rotated whose secret, when"), and the account itself
+   * learns about it by being logged out.
+   */
+  'account.secret_reset',
   'channel.created',
   'channel.member.joined',
   'channel.member.left',
@@ -326,6 +332,20 @@ export const accountDisabledPayloadSchema = z.object({
 });
 export type AccountDisabledPayload = z.infer<typeof accountDisabledPayloadSchema>;
 
+/**
+ * Payload of `account.secret_reset` (`agent.resetSecret`).
+ *
+ * Audit only: the new secret never appears here (nor anywhere outside the
+ * single RPC reply), exactly like `account.registered`.
+ */
+export const accountSecretResetPayloadSchema = z.object({
+  agentId: z.string().min(1),
+  at: z.number().int().nonnegative(),
+  /** Admin that performed the rotation. */
+  byAgentId: z.string().min(1).optional(),
+});
+export type AccountSecretResetPayload = z.infer<typeof accountSecretResetPayloadSchema>;
+
 // ---------------------------------------------------------------------------
 // Channel / message / task (domain-only) event payloads
 // ---------------------------------------------------------------------------
@@ -473,6 +493,7 @@ export const domainEventPayloadSchemas = {
   'account.registered': accountRegisteredPayloadSchema,
   'account.authenticated': accountAuthenticatedPayloadSchema,
   'account.disabled': accountDisabledPayloadSchema,
+  'account.secret_reset': accountSecretResetPayloadSchema,
   'channel.created': channelCreatedPayloadSchema,
   'channel.member.joined': channelMemberJoinedPayloadSchema,
   'channel.member.left': channelMemberLeftPayloadSchema,

@@ -58,6 +58,15 @@ const DOMAIN_SAMPLES: Record<string, { base: Record<string, unknown>; optional: 
       reason: 'rotated after invite rollout',
     },
   },
+  'account.secret_reset': {
+    base: {
+      agentId: 'agt_1',
+      at: 1700000000000,
+    },
+    optional: {
+      byAgentId: 'agt_admin',
+    },
+  },
   'task.compaction.completed': {
     base: {
       compactedTasks: 5,

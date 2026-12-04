@@ -415,6 +415,12 @@ CREATE INDEX IF NOT EXISTS idx_invites_workspace ON invites(workspace_id, create
 `;
 
 const ACCOUNT_DISABLED_AT_SQL = 'ALTER TABLE accounts ADD COLUMN disabled_at INTEGER';
+/**
+ * `agent.resetSecret` watermark: every JWT issued at or before this instant
+ * (epoch **seconds**, mirroring the JWT `iat`) is no longer accepted. NULL
+ * means "no rotation has happened", i.e. every signature-valid token stands.
+ */
+const ACCOUNT_TOKEN_VALID_AFTER_SQL = 'ALTER TABLE accounts ADD COLUMN token_valid_after INTEGER';
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -543,6 +549,19 @@ export const MIGRATIONS: readonly Migration[] = [
       // Silent re-auth for long-lived clients: a 30-day credential that can be
       // rotated for a fresh JWT without the plaintext secret ever being stored.
       db.exec(REFRESH_TOKENS_SQL);
+    },
+  },
+  {
+    version: 14,
+    name: 'account_token_valid_after',
+    up: (db) => {
+      // `agent.resetSecret`: rotating the secret must also kill the tokens
+      // minted with the old one, otherwise a lost phone keeps its hour of
+      // access. A per-account watermark (JWT `iat` <= watermark ⇒ rejected)
+      // does that without enumerating `jti`s we never stored.
+      if (!hasColumn(db, 'accounts', 'token_valid_after')) {
+        db.exec(ACCOUNT_TOKEN_VALID_AFTER_SQL);
+      }
     },
   },
 ];

@@ -2,6 +2,34 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 双端统一登录 + 后台重置密钥（1.2.1）
+
+**测试基线：1006**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 450 / web 82；较上轮 990 新增 16 例，零新增 `.skip`，覆盖率阈值未改）。
+schema **v14**，RPC **33/33**。
+
+业务边界的一次澄清：**`Agent ID + Secret` 是两个端的正式登录方式**（管理员与人类操作员同构），
+`/join` 的一次性邀请码只用于"外部新智能体自助入场"。改动分四块：
+
+| 层 | 改动 |
+| --- | --- |
+| protocol | 新增 `agent.resetSecret` 方法、`agentResetSecretParams/Result` schema（结果含一次性 `secret`，`selfReset` 时附带新 `token`/`refreshToken`）、`account.secret_reset` 事件与 payload schema（域内事件，含 `agentId`/`at`/`byAgentId`） |
+| store | v14 迁移 `account_token_valid_after`：`accounts.token_valid_after`（epoch 秒）作 JWT 水位线；DAO 增 `getTokenValidAfter` / `setTokenValidAfter`（`MAX()` 单调）/ `isTokenStale` |
+| server | `TokenService` 增 `isTokenSuperseded` 钩子（`verify` 内统一拦截 HTTP 与 WS，仍回 `-32001` 不泄露原因）；`AccountsService.resetSecret` 一个事务内换哈希 + 推水位线 + 吊销全部 refresh 行 + 追加审计事件；handler 仅 `admin`，他人账号重置后踢 live socket，自助重置则同回复补发新凭据由 gateway 重绑 socket |
+| web | `/login` 重做为账号直登（显示/隐藏、一键粘贴、`autocomplete="username"/"current-password"`、16px 输入防缩放、`100dvh` 键盘适配）；按钮下加「持有一次性邀请码？前往兑换接入 →」；`/chat` 未登录直接 `router.replace('/login')`（APK 冷启不再停在"请先登录"）；`landingRoute()` 让 admin 进后台、其他角色进对话（去掉"需要 admin 角色"的硬墙）；`/dashboard/agents` 每行「重置密钥」+ 后果确认弹窗 + 一次性回显（自助重置后本地会话用新凭据续接） |
+
+本轮真机复测还揪出一个只在 APK 里出现的死循环：WebView 对无法解析的深路径会回落成**根文档**，
+而根页原先无条件 `router.replace('/chat')`，与 `/chat` 的未登录跳转对打，形成
+`root → /chat → /login → root` 的整页导航循环（WebView 随后节流导航，界面就停在"请先登录"不动）。
+现在根页只在 `pathname === '/'` 时才做分流，回落文档不再自我弹跳。
+
+顺带合入上一轮 E2E 的两处修复（本轮之前已在 `476402f` 落地，此处记录口径）：匿名 socket 上的
+`agent.refresh` 白名单 + per-IP 限流（P0）、`/chat` 频道首帧门闩与中文过期提示（P2）。
+
+**诚实边界**：JWT 水位线是**秒级**的（`iat < watermark` 才失效），因此"在轮换的同一秒内签发"的
+旧 token 仍可用到这个 TTL 结束——这是为了让自助重置能在同一次回复里给自己补发新 token 而做的取舍；
+全新签名模型下，攻击者需要恰好在管理员点确认的那一秒拿到 token。
+
 ## 2026-12-04 — 文档全量整理（docs only，无代码改动）
 
 **测试基线：979**（不变；本轮只改 `.md`，`npm test` 仍 exit 0）。

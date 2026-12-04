@@ -18,6 +18,11 @@ export default function HomePage() {
     // `/join` is a landing surface in its own right: it must survive an App
     // Links launch, so nothing here may bounce it to /chat or /login.
     if (pathname === '/join' || pathname.startsWith('/join/')) return;
+    // Only the true root may bounce. The Android shell serves this document as
+    // its fallback for a deep path it cannot resolve, and without this guard
+    // that fallback ping-pongs root→/chat→/login→root forever (the WebView then
+    // starts throttling navigations and the phone looks frozen on "请先登录").
+    if (pathname !== '/') return;
     // The APK is chat-only: land straight on the chat surface — unless an App
     // Link (cold-start launchUrl or warm appUrlOpen) has claimed `/join`.
     if (isNativeShell()) {
@@ -30,10 +35,9 @@ export default function HomePage() {
         cancelled = true;
       };
     }
-    // Redirect to login if not on login page and not on dashboard (which handles auth)
-    if (pathname !== '/login' && !pathname.startsWith('/dashboard')) {
-      router.push('/login');
-    }
+    // Nothing logged out lives at the root of the browser console either: the
+    // form is the only front door, so send the visitor there.
+    router.push('/login');
     return undefined;
   }, [pathname, router]);
 

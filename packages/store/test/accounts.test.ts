@@ -24,6 +24,7 @@ describe('AccountsDao', () => {
       createdAt: 1_000,
       workspaceId: DEFAULT_WORKSPACE_ID,
       disabledAt: null,
+      tokenValidAfter: null,
     });
 
     expect(repos.accounts.get('agt_1')).toEqual(created);
@@ -159,5 +160,31 @@ describe('AccountsDao', () => {
     const dao = new AccountsDao(db);
     dao.create({ id: 'direct', name: 'direct' });
     expect(dao.count()).toBe(1);
+  });
+
+  it('moves the token watermark forward only and judges token freshness', () => {
+    const { repos } = makeStore();
+    repos.accounts.create({ id: 'agt_w', name: 'rotating' });
+
+    // No rotation yet: nothing is stale, not even an unreadable `iat`.
+    expect(repos.accounts.getTokenValidAfter('agt_w')).toBeNull();
+    expect(repos.accounts.isTokenStale('agt_w', undefined)).toBe(false);
+
+    expect(repos.accounts.setTokenValidAfter('agt_w', 2_000)).toBe(true);
+    expect(repos.accounts.getTokenValidAfter('agt_w')).toBe(2_000);
+    // Strictly before the watermark ⇒ dead; same second and later ⇒ alive.
+    expect(repos.accounts.isTokenStale('agt_w', 1_999)).toBe(true);
+    expect(repos.accounts.isTokenStale('agt_w', 2_000)).toBe(false);
+    expect(repos.accounts.isTokenStale('agt_w', 2_001)).toBe(false);
+    // A token with no `iat` cannot be proven fresh.
+    expect(repos.accounts.isTokenStale('agt_w', undefined)).toBe(true);
+
+    // Monotonic: a stale write (concurrent rotation) cannot re-open the window.
+    expect(repos.accounts.setTokenValidAfter('agt_w', 1_500)).toBe(true);
+    expect(repos.accounts.getTokenValidAfter('agt_w')).toBe(2_000);
+
+    // Unknown accounts are never stale, and the watermark is tenant-scoped.
+    expect(repos.accounts.isTokenStale('agt_missing', 1)).toBe(false);
+    expect(repos.accounts.get('agt_w', 'other-ws')).toBeUndefined();
   });
 });

@@ -756,6 +756,8 @@ describe('HTTP transport wiring', () => {
       // v13: silent re-auth (refresh-token rotation).
       METHODS.agent.refresh,
       METHODS.agent.register,
+      // 1.2.1: admin credential rotation (lost device recovery path).
+      METHODS.agent.resetSecret,
       // US-021D token revocation (registers with a store-wired server).
       METHODS.agent.revokeToken,
       // US-007 registers alongside the account module whenever a store is wired.

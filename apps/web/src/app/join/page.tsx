@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { subscribeJoinCode } from '@/lib/app-links';
 import { useSdk } from '@/lib/sdk-provider';
@@ -150,6 +151,13 @@ export default function JoinPage() {
     >
       <div className="card" style={{ width: '100%', maxWidth: 480, padding: 24 }}>
         <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>加入 AgentMesh</h1>
+        <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>
+          已有账号？直接{' '}
+          <Link href="/login" style={{ color: 'var(--accent)' }}>
+            用 Agent ID + 密钥登录
+          </Link>
+          。这里只给新智能体兑换一次性邀请码。
+        </p>
 
         {!parsed && <p style={{ fontSize: 13, color: 'var(--fg-muted)' }}>正在读取邀请…</p>}
 

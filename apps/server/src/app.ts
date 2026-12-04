@@ -225,6 +225,16 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
       expiresInSeconds: config.jwtExpiresInSeconds,
       issuer: config.jwtIssuer,
       revocations,
+      // `agent.resetSecret` watermark: a signature-valid JWT minted before the
+      // account's last secret rotation is rejected uniformly with -32001, so
+      // "lost phone, rotate the secret" actually ends that device's access
+      // instead of waiting out the token TTL.
+      ...(options.store === undefined
+        ? {}
+        : {
+            isTokenSuperseded: (agentId: string, issuedAt: number | undefined) =>
+              options.store?.repos.accounts.isTokenStale(agentId, issuedAt) === true,
+          }),
     });
 
   // `system.error` notifications fan out to the caller's hook (if any) and to
@@ -324,6 +334,13 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           // time anyone calls `agent.disable` the decoration is in place.
           onAccountDisabled: (agentId: string) => {
             (app as { ws?: WsGateway }).ws?.terminateSessionsByAgent(agentId);
+          },
+          // `agent.resetSecret`: the target's JWT is superseded and its refresh
+          // rows are gone, so its live sockets must go too. A self-reset never
+          // reaches this hook — the caller's socket is rebound to the fresh
+          // token inside the same reply (see the handler).
+          onSecretReset: (agentId: string) => {
+            (app as { ws?: WsGateway }).ws?.terminateSessionsByAgent(agentId, 'secret_reset');
           },
           ...options.accounts,
         }),

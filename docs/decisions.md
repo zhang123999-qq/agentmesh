@@ -1777,3 +1777,23 @@ Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.un
 2. 无"按设备/会话"维度的刷新令牌管理（一个账号可以有多个活跃行，但不能单独列出与定向踢下线）；
    多设备治理需要再补 `agent_id + device_id` 维度。
 3. 无 refresh 复用检测的主动告警：重放只会得到 `-32001`，不会触发安全事件或指标。
+
+## 密钥轮换（`agent.resetSecret`，v14）— 2026-12-04
+
+把"`Agent ID + Secret` 是双端正式登录方式"落成可运维的能力：人丢了手机、清了浏览器，应当由管理员
+在后台换一把钥匙，而不是再发一张邀请码。取舍如下：
+
+1. **旧 JWT 必须真死，而不只是"没人再续"。** 只在服务端吊销 refresh 行，旧 JWT 还能用满一个 TTL
+   （生产 1 小时），"手机丢了"就等于还给对方一小时。故引入 per-account 水位线
+   `accounts.token_valid_after`，`verify` 里判 `iat < watermark`，HTTP 与 WS 共用同一条判定。
+2. **水位线用"秒"，判定用严格小于。** 自助重置要在**同一条 RPC 回复**里给自己补发新 token，而 JWT
+   `iat` 只有秒级精度；用 `<=` 会把刚补发的 token 一起判死。代价：与轮换**同一秒**签发的旧 token
+   存活到 TTL 结束。被否决的替代：`iat` 改毫秒（破坏既有 token 兼容）、逐个 jti 记账（我们从未持久
+   化 jti，历史 token 无从枚举）、只在内存里记水位（重启即失效，等于没有）。
+3. **自助重置不被踢线，他人账号一律踢。** 别人的设备已经被"水位线 + 吊销 refresh"判死，留着 live
+   socket 只会继续收推送；而操作者自己若被踢，会在看到新密钥之前就失去会话，等于自锁。故自助路径
+   由 handler 用新 secret 重新 `authenticate`，让 gateway 按"结果里有 token 就重绑"的既有规则接手。
+4. **权限收敛在 `admin`。** 轮换等于一次账号接管，`workspace_admin` 不参与；handler 再过一层
+   `target.role === 'admin'` 检查，杜绝越权换掉平台管理员的密钥。
+5. **一次性回显。** 新 secret 只在 RPC 回复里出现一次，服务端只存 SHA-256（与 `agent.register`
+   同口径）；`account.secret_reset` 事件只记 `agentId` / `at` / `byAgentId`，绝不记明文。

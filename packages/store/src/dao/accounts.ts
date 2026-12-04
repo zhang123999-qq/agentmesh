@@ -13,6 +13,11 @@ export interface Account {
   workspaceId: string;
   /** Epoch ms when an admin disabled the account; `null` = active. */
   disabledAt: number | null;
+  /**
+   * Epoch **seconds** watermark set by `agent.resetSecret`: JWTs issued at or
+   * before it are rejected. `null` = every signature-valid token stands.
+   */
+  tokenValidAfter: number | null;
 }
 
 export interface CreateAccountInput {
@@ -45,6 +50,7 @@ interface AccountRow {
   created_at: number;
   workspace_id: string;
   disabled_at?: number | null;
+  token_valid_after?: number | null;
 }
 
 function mapAccount(row: AccountRow): Account {
@@ -57,6 +63,7 @@ function mapAccount(row: AccountRow): Account {
     createdAt: row.created_at,
     workspaceId: row.workspace_id,
     disabledAt: row.disabled_at ?? null,
+    tokenValidAfter: row.token_valid_after ?? null,
   };
 }
 
@@ -250,6 +257,48 @@ export class AccountsDao {
       .prepare('SELECT disabled_at FROM accounts WHERE id = ?')
       .get(id) as { disabled_at: number | null } | undefined;
     return row !== undefined && row.disabled_at !== null;
+  }
+
+  /** Watermark (epoch seconds) set by the last `agent.resetSecret`, if any. */
+  getTokenValidAfter(id: string): number | null {
+    const row = this.db
+      .prepare('SELECT token_valid_after FROM accounts WHERE id = ?')
+      .get(id) as { token_valid_after: number | null } | undefined;
+    return row?.token_valid_after ?? null;
+  }
+
+  /**
+   * Move the token watermark forward (`agent.resetSecret`). Monotonic: a
+   * concurrent rotation never moves it backwards, so two resets in the same
+   * second cannot resurrect the older one.
+   */
+  setTokenValidAfter(
+    id: string,
+    atSeconds: number,
+    workspaceId: string = DEFAULT_WORKSPACE_ID,
+  ): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE accounts
+            SET token_valid_after = MAX(COALESCE(token_valid_after, 0), ?)
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(atSeconds, id, workspaceId);
+    return result.changes > 0;
+  }
+
+  /**
+   * Per-request token freshness check: was `issuedAt` (JWT `iat`, epoch
+   * seconds) minted before the latest secret rotation? Unknown accounts and
+   * accounts that never rotated are fresh.
+   */
+  isTokenStale(id: string, issuedAt: number | undefined): boolean {
+    const row = this.db
+      .prepare('SELECT token_valid_after FROM accounts WHERE id = ?')
+      .get(id) as { token_valid_after: number | null } | undefined;
+    if (row === undefined || row.token_valid_after === null) return false;
+    if (issuedAt === undefined) return true;
+    return issuedAt < row.token_valid_after;
   }
 
   count(workspaceId: string = DEFAULT_WORKSPACE_ID): number {

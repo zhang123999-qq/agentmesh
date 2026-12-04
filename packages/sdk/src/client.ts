@@ -11,8 +11,11 @@ import {
   safeParseEventNotification,
   type AccountAuthenticatedPayload,
   type AccountRegisteredPayload,
+  type AccountSecretResetPayload,
   type AgentDisableParams,
   type AgentDisableResult,
+  type AgentResetSecretParams,
+  type AgentResetSecretResult,
   type AgentRevokeTokenParams,
   type AgentRevokeTokenResult,
   type ChannelCreatedPayload,
@@ -218,6 +221,7 @@ export interface EventPayloadMap {
   // `includeDomainEvents: true`. Same `on()` handlers as notifications.
   'account.registered': AccountRegisteredPayload;
   'account.authenticated': AccountAuthenticatedPayload;
+  'account.secret_reset': AccountSecretResetPayload;
   'channel.created': ChannelCreatedPayload;
   'channel.member.joined': ChannelMemberJoinedPayload;
   'channel.member.left': ChannelMemberLeftPayload;
@@ -520,6 +524,19 @@ export class AgentMeshClient {
    */
   disableAgent(params: AgentDisableParams): Promise<AgentDisableResult> {
     return this.#request(METHODS.agent.disable, params);
+  }
+
+  /**
+   * Rotate an account secret (`agent.resetSecret`, admin-only).
+   *
+   * The reply carries the new plaintext **once**; every JWT issued before this
+   * call stops verifying and all live refresh tokens of the account are
+   * revoked, so a lost device cannot renew itself with the old chain. When
+   * `agentId` is the caller's own account the caller's socket is closed too —
+   * re-authenticate with `result.secret` to keep the session.
+   */
+  resetAgentSecret(params: AgentResetSecretParams): Promise<AgentResetSecretResult> {
+    return this.#request(METHODS.agent.resetSecret, params);
   }
 
   /** Mint a one-shot invite link (workspace admin / admin). */

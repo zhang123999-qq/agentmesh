@@ -19,6 +19,7 @@ export const METHODS = {
     list: 'agent.list',
     revokeToken: 'agent.revokeToken',
     disable: 'agent.disable',
+    resetSecret: 'agent.resetSecret',
   },
   invite: {
     create: 'invite.create',
@@ -69,6 +70,7 @@ export const METHOD_NAMES = [
   METHODS.agent.list,
   METHODS.agent.revokeToken,
   METHODS.agent.disable,
+  METHODS.agent.resetSecret,
   METHODS.invite.create,
   METHODS.invite.list,
   METHODS.invite.revoke,

@@ -141,6 +141,47 @@ export const agentRevokeTokenResultSchema = z.object({
 export type AgentRevokeTokenResult = z.infer<typeof agentRevokeTokenResultSchema>;
 
 /**
+ * JSON-RPC params for `agent.resetSecret` (`admin` only).
+ *
+ * Rotating a secret is how an operator re-grants access to a browser or phone
+ * session that lost its credential: the new plaintext is returned **once** in
+ * the reply, every previously issued JWT for that account stops verifying, and
+ * all of its refresh tokens are revoked — so a lost device cannot silently
+ * renew itself with the old chain.
+ */
+export const agentResetSecretParamsSchema = z.object({
+  agentId: z.string().min(1).max(128),
+});
+export type AgentResetSecretParams = z.infer<typeof agentResetSecretParamsSchema>;
+
+/**
+ * Result of `agent.resetSecret`. `secret` is the only time the new plaintext
+ * leaves the server (same contract as `agent.register`); `revokedRefreshTokens`
+ * is the number of live refresh rows that were killed with it.
+ */
+export const agentResetSecretResultSchema = z.object({
+  reset: z.literal(true),
+  agentId: z.string().min(1),
+  secret: z.string().min(1),
+  resetAt: z.number().int().nonnegative(),
+  revokedRefreshTokens: z.number().int().nonnegative(),
+  /** True when the caller reset its own secret (its JWT is now dead too). */
+  selfReset: z.boolean(),
+  /**
+   * Present only on a self-reset: a freshly minted pair for the *new* secret, so
+   * the console that performed the rotation stays signed in instead of locking
+   * its operator out of the page they clicked in. The transport rebinds the
+   * socket from `token` (same rule as `agent.authenticate`).
+   */
+  token: z.string().min(1).optional(),
+  refreshToken: z.string().min(1).optional(),
+  refreshExpiresAt: z.number().int().nonnegative().optional(),
+  expiresAt: z.number().int().nonnegative().optional(),
+  role: z.string().min(1).optional(),
+});
+export type AgentResetSecretResult = z.infer<typeof agentResetSecretResultSchema>;
+
+/**
  * `agent.refresh` (v13) — silent re-authentication.
  *
  * The refresh token is an opaque 32-byte CSPRNG value issued by

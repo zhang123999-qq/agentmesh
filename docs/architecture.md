@@ -26,7 +26,7 @@ packages/protocol    线上契约：zod schemas（信封 / 事件 / 控制帧 / 
 packages/protocol   JSON-RPC 2.0 / 事件 / 控制帧 / 方法名 / 错误码
 packages/store      SQLite 迁移（v1–v13）与 12 张业务表 + 迁移台账的类型化 DAO
 packages/core       只追加 EventStore、4 个聚合 reducer、replay、snapshot、hash chain、CRDT（OR-Set/LWW）
-packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、32 个类型化 RPC 方法
+packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、33 个类型化 RPC 方法
 packages/adapters   AgentAdapter 接口 + 6 家模板（grok/muse/hermes/openclaw/codex + openai）
 packages/mock-agents planner / coder / reviewer 模拟体 + 端到端 demo
 apps/server         Fastify、dispatcher、registry、pino、WS gateway、账号/频道/任务/工作区/撤销/哈希链/可观测性模块
@@ -244,7 +244,7 @@ npm run build && npm test
 测试基线：**979**（2026-12-04）
 （adapters 116 / core 55 / mock-agents 1 / protocol 152 / sdk 28 / store 85 / cli 34 / server 444 / web 64；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
-schema 版本：**v13**（邀请码、停用账号、refresh_tokens）。RPC **32/32**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+schema 版本：**v14**（邀请码、停用账号、refresh_tokens、密钥轮换水位线 `token_valid_after`）。RPC **33/33**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；当前行覆盖约 88%
 （按包明细见 [status.md](status.md)）。
@@ -264,7 +264,7 @@ schema 版本：**v13**（邀请码、停用账号、refresh_tokens）。RPC **3
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 32 个协议方法均已注册（无 `-32601`）。
+全部 33 个协议方法均已注册（无 `-32601`）。
 
 RPC 之外还有三条面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码鉴权，
 三者共用同一份 `invites.peek()` 只读校验，**都不消耗兑换次数**）：
@@ -488,4 +488,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-12-04，对应测试基线 979、schema v13、RPC 32/32（另含 `/invite/*` 三条 HTTP 自助入口）*
+*文档版本：2026-12-04，对应测试基线 1006、schema v14、RPC 33/33（另含 `/invite/*` 三条 HTTP 自助入口）*

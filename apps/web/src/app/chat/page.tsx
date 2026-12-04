@@ -75,9 +75,10 @@ export default function ChatPage() {
         if (stored !== null) saveSession(stored);
       } catch (err) {
         showToast(err instanceof Error ? `自动登录失败：${err.message}` : '自动登录失败，请手动登录', 'error');
+        router.replace('/login');
       }
     })();
-  }, [authRestoring, agentId, connect, markAuthenticated, showToast]);
+  }, [authRestoring, agentId, connect, markAuthenticated, showToast, router]);
 
   // Channel + member list for the picker.
   //
@@ -237,6 +238,19 @@ export default function ChatPage() {
     if (q === '') return true;
     return a.name.toLowerCase().includes(q) || a.agentId.toLowerCase().includes(q);
   });
+
+  // ---- nobody is logged in -----------------------------------------------
+  //
+  // `Agent ID + Secret` is the one login for both ends, so an unauthenticated
+  // APK must land on the form itself — not on an empty "please log in" screen
+  // that costs a second tap. Test builds with compiled-in credentials are the
+  // exception: they are mid-auto-login, and their failure path routes to /login.
+  useEffect(() => {
+    if (authRestoring) return;
+    if (agentId !== null) return;
+    if (hasBakedLogin() && isNativeShell()) return;
+    router.replace('/login');
+  }, [authRestoring, agentId, router]);
 
   // ---- render ------------------------------------------------------------
 

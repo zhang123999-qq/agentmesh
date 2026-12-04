@@ -47,6 +47,7 @@ import {
   ProtocolError,
   agentDisableParamsSchema,
   agentRefreshParamsSchema,
+  agentResetSecretParamsSchema,
   isAccountRole,
 } from '@agentmesh/protocol';
 import { aggregateIdOf } from '@agentmesh/core';
@@ -72,7 +73,7 @@ import {
   type AuthRateLimitConfig,
 } from '../auth/rate-limit.js';
 import type { AuthContext, Role } from '../auth/roles.js';
-import { ACCOUNT_LIST_ROLES, WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
+import { ACCOUNT_LIST_ROLES, ADMIN_ROLES, WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
 import type { TokenService } from '../auth/token.js';
 import type { HandlerRegistry } from '../registry.js';
 import { DEFAULT_REFRESH_TOKEN_TTL_SECONDS, type RegisterMode } from '../config.js';
@@ -125,6 +126,15 @@ export interface AccountsModuleOptions {
    * socket (and the channel pushes flowing to it) until the token expires.
    */
   readonly onAccountDisabled?: (agentId: string, workspaceId: string) => void;
+  /**
+   * Called after `agent.resetSecret` succeeds for *another* account, so the
+   * transport can drop that account's live sockets (their JWT is superseded and
+   * their refresh tokens are gone; leaving the sockets open would let a lost
+   * phone keep reading channel pushes). A self-reset is deliberately excluded:
+   * the caller's socket is rebound to the freshly minted token in the same
+   * reply instead of being cut off before it can read the new secret.
+   */
+  readonly onSecretReset?: (agentId: string, workspaceId: string) => void;
   /**
    * Refresh-token store (v13). When present, `agent.authenticate` also returns a
    * long-lived `refreshToken` and `agent.refresh` becomes available. Omitting it
@@ -1043,6 +1053,92 @@ export class AccountsService {
     return { agentId: target.id, disabledAt: at };
   }
 
+  /**
+   * Rotate an account secret (`agent.resetSecret`, admin-only).
+   *
+   * This is the recovery path that makes `Agent ID + Secret` a first-class
+   * login: a lost phone or a wiped browser is re-granted access by minting a
+   * new secret here, never by issuing an invite code.
+   *
+   * ## What one rotation does, atomically
+   *
+   * 1. stores the hash of the new secret (`accounts.secret_hash`);
+   * 2. moves the token watermark (`accounts.token_valid_after`), so every JWT
+   *    issued before now fails `verify` even though its signature is intact;
+   * 3. revokes **all** live refresh tokens of the account, so a device that
+   *    still holds one cannot silently mint its way back in;
+   * 4. appends `account.secret_reset` as the audit fact.
+   *
+   * The plaintext is returned once, exactly like `agent.register`.
+   *
+   * ## Guard rails
+   *
+   * Only a platform `admin` may rotate (see the handler's role gate); a
+   * `workspace_admin` cannot escalate by rotating an admin's secret. Rotating
+   * *your own* secret is allowed — the handler turns that into "re-issue my
+   * own credentials in the same reply" so the operator is not locked out.
+   */
+  resetSecret(
+    input: { readonly agentId: string },
+    actor: AuthContext,
+    workspaceId: string = this.#workspaceId,
+  ): {
+    agentId: string;
+    secret: string;
+    resetAt: number;
+    revokedRefreshTokens: number;
+    selfReset: boolean;
+  } {
+    const target = this.#accounts.get(input.agentId, workspaceId);
+    if (target === undefined) {
+      // A member of another tenant exists but is not ours to touch.
+      if (this.#accounts.getAnyWorkspace(input.agentId) !== undefined) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.Forbidden,
+          'account belongs to another workspace',
+        );
+      }
+      throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+    }
+    if (target.role === 'admin' && actor.role !== 'admin') {
+      throw new ProtocolError(
+        JsonRpcErrorCode.Forbidden,
+        'only a platform admin can rotate a platform admin secret',
+      );
+    }
+
+    const secret = generateAccountSecret();
+    const secretHash = hashAccountSecret(secret);
+    const at = this.#clock();
+    // JWT `iat` has one-second granularity, so the watermark is in seconds and
+    // the check is strict `<`: a token minted later in the same second (the
+    // caller's own re-issue) stays valid, and the worst case for an attacker
+    // is a token minted in the very second of the rotation.
+    const atSeconds = Math.floor(at / 1000);
+
+    let revokedRefreshTokens = 0;
+    withTransaction(this.#db, () => {
+      this.#accounts.setSecretHash(target.id, secretHash, target.workspaceId);
+      this.#accounts.setTokenValidAfter(target.id, atSeconds, target.workspaceId);
+      revokedRefreshTokens = this.#refreshTokens?.revokeAllForAgent(target.id, at) ?? 0;
+      this.#events.append({
+        aggregateId: aggregateIdOf('account', target.id),
+        type: 'account.secret_reset',
+        payload: { agentId: target.id, at, byAgentId: actor.agentId },
+        ts: at,
+        workspaceId: target.workspaceId,
+      });
+    });
+
+    return {
+      agentId: target.id,
+      secret,
+      resetAt: at,
+      revokedRefreshTokens,
+      selfReset: target.id === actor.agentId,
+    };
+  }
+
   /** Agent id must be unique; regenerate on the (astronomically unlikely) clash. */
   #nextId(): string {
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1263,6 +1359,67 @@ export function registerAccountsModule(
       return { disabled: true as const, ...result };
     },
     { description: 'Suspend an account — blocks login, refresh and every request' },
+  );
+
+  registry.registerHandler(
+    METHODS.agent.resetSecret,
+    async (ctx, params) => {
+      // Platform admin only: rotating a credential is an account-takeover-grade
+      // operation, and the new plaintext is shown exactly once.
+      const auth = requireRole(ctx, ADMIN_ROLES);
+      const parsed = agentResetSecretParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'agent.resetSecret params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = service.resetSecret(parsed.data, auth, ctx.workspaceId);
+
+      if (result.selfReset) {
+        // The operator just invalidated their own JWT. Hand back a freshly
+        // minted pair in the same reply: the gateway rebinds the socket from
+        // `result.token`, so the browser/APK stays logged in with the secret it
+        // is about to display — no lock-out, no second round trip.
+        const fresh = await service.authenticate(
+          { agentId: result.agentId, secret: result.secret },
+          { workspaceId: ctx.workspaceId },
+        );
+        ctx.logger.info({
+          agentId: result.agentId,
+          byAgentId: auth.agentId,
+          selfReset: true,
+          revokedRefreshTokens: result.revokedRefreshTokens,
+          msg: 'account.secret_reset',
+        });
+        return { reset: true as const, ...result, ...fresh };
+      }
+
+      ctx.logger.info({
+        agentId: result.agentId,
+        byAgentId: auth.agentId,
+        selfReset: false,
+        revokedRefreshTokens: result.revokedRefreshTokens,
+        msg: 'account.secret_reset',
+      });
+      // Cut the target's live sockets: their JWT is superseded and their refresh
+      // rows are revoked, so a still-open socket would only keep leaking pushes
+      // until it noticed. Never fail the RPC because of a transport error.
+      if (options.onSecretReset !== undefined) {
+        try {
+          options.onSecretReset(result.agentId, ctx.workspaceId);
+        } catch (error) {
+          ctx.logger.warn({
+            agentId: result.agentId,
+            err: error instanceof Error ? error.message : String(error),
+            msg: 'account.secret_reset.kick_failed',
+          });
+        }
+      }
+      return { reset: true as const, ...result };
+    },
+    { description: 'Rotate an account secret and revoke its old JWTs and refresh tokens' },
   );
 
   return service;

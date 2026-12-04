@@ -80,6 +80,13 @@ export interface TokenServiceOptions {
    * token whose `jti` has been revoked (still surfaced as `-32001`).
    */
   readonly revocations?: TokenRevocationRegistry;
+  /**
+   * Optional freshness probe (`agent.resetSecret`). Returns `true` when the
+   * account rotated its secret *after* this token was issued, which makes the
+   * signature still valid but the credential superseded. Checked inside
+   * `verify` so both transports (HTTP bearer, WS handshake/message) agree.
+   */
+  readonly isTokenSuperseded?: (agentId: string, issuedAt: number | undefined) => boolean;
 }
 
 /** Thrown as `-32001`; `data.reason` tells clients whether to re-authenticate. */
@@ -101,6 +108,9 @@ export class TokenService {
   readonly #audience: string;
   readonly #clock: () => number;
   readonly #revocations: TokenRevocationRegistry | undefined;
+  readonly #isTokenSuperseded:
+    | ((agentId: string, issuedAt: number | undefined) => boolean)
+    | undefined;
 
   constructor(options: TokenServiceOptions) {
     if (typeof options.secret !== 'string' || options.secret.length === 0) {
@@ -116,6 +126,7 @@ export class TokenService {
     this.#audience = options.audience ?? DEFAULT_TOKEN_AUDIENCE;
     this.#clock = options.clock ?? (() => Date.now());
     this.#revocations = options.revocations;
+    this.#isTokenSuperseded = options.isTokenSuperseded;
   }
 
   get expiresInSeconds(): number {
@@ -213,11 +224,19 @@ export class TokenService {
       throw unauthorized('invalid_token', 'Invalid or expired token');
     }
 
+    const issuedAt = typeof payload.iat === 'number' ? payload.iat : undefined;
+    // `agent.resetSecret` fails closed: a token that predates the account's
+    // latest credential rotation is dead even though its signature is fine.
+    // Same opaque -32001, so a client cannot tell "superseded" from "expired".
+    if (this.#isTokenSuperseded?.(agentId, issuedAt) === true) {
+      throw unauthorized('invalid_token', 'Invalid or expired token');
+    }
+
     return {
       agentId,
       role: payload.role,
       workspaceId,
-      ...(typeof payload.iat === 'number' ? { issuedAt: payload.iat } : {}),
+      ...(issuedAt === undefined ? {} : { issuedAt }),
       ...(typeof payload.exp === 'number' ? { expiresAt: payload.exp } : {}),
       ...(tokenId !== undefined ? { tokenId } : {}),
     };

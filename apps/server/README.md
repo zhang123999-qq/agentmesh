@@ -266,6 +266,7 @@ registry and log stream.
 | `agent.list` | `{limit?, offset?, role?}` → `{accounts, total, limit, offset}` | `admin`, `agent` |
 | `agent.revokeToken` | `{targetToken}` → revokes that `jti` **and every active refresh token of the account** | `admin` |
 | `agent.disable` | `{agentId}` → `disabled_at`, closes live sessions, revokes refresh tokens | `admin` |
+| `agent.resetSecret` | `{agentId}` (1.2.1) → new `secret` returned **once**, `token_valid_after` watermark kills older JWTs, revokes every refresh token, closes the account's live sockets; a self-reset also returns a fresh `token`/`refreshToken` so the caller stays signed in | `admin` |
 
 - Tokens are HS256 JWTs (`sub` = agentId, `role`, `workspaceId`, `iss`, `aud`,
   `iat`, `exp`, `jti`).

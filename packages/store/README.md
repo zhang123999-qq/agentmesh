@@ -75,6 +75,7 @@ max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_t
 | v10 | `workspace_lifecycle` | `workspaces.invite_code / invite_expires_at / disabled_at / max_agents`（租户配额与停用） |
 | v11 | `revoked_tokens` | 撤销表 `revoked_tokens(jti PK, expires_at, revoked_at, workspace_id)` + 过期清理索引；重启后撤销仍生效 |
 | v12 | `agent_invites` | `invites` 一次性邀请码表（`code` 唯一、`preset`、`max_uses/uses`、`expires_at`、`revoked_at`）+ `accounts.disabled_at` |
+| v14 | `account_token_valid_after` | `accounts.token_valid_after`（epoch 秒）：`agent.resetSecret` 的 JWT 水位线，`iat < watermark` 的 token 一律 `-32001`；单调只增 |
 | v13 | `refresh_tokens` | `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)` + `idx_refresh_tokens_agent` / `idx_refresh_tokens_expiry`；**只存 SHA-256**，`expires_at` 是 epoch **秒**（对齐 JWT `exp`），其余时间戳为毫秒 |
 
 v5 的索引是**强制约束**：如果已有数据库里存在重复的

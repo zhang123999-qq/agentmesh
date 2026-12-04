@@ -12,10 +12,10 @@ function repo() {
 }
 
 describe('migrations', () => {
-  it('reaches v13 with the refresh_tokens table', () => {
+  it('reaches v14 with the refresh_tokens table and the token watermark', () => {
     const db = openDatabase(':memory:');
     runMigrations(db);
-    expect(CURRENT_SCHEMA_VERSION).toBe(13);
+    expect(CURRENT_SCHEMA_VERSION).toBe(14);
     const row = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='refresh_tokens'")
       .get() as { name: string } | undefined;

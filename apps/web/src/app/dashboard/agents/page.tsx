@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
+import { saveSession, sessionFromAuth } from '@/lib/session';
 
 interface AgentRow {
   agentId: string;
@@ -58,6 +59,19 @@ export default function AgentsPage() {
   const [ttlHours, setTtlHours] = useState(24);
 
   const [issued, setIssued] = useState<{ invite: InviteRow; url: string } | null>(null);
+
+  // Credential rotation (`agent.resetSecret`). Two modals: a confirm that spells
+  // out what it kills, and a one-shot reveal — the plaintext is shown exactly
+  // once, by design, and never stored anywhere server-side.
+  const [resetTarget, setResetTarget] = useState<AgentRow | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [resetResult, setResetResult] = useState<{
+    agentId: string;
+    name: string;
+    secret: string;
+    selfReset: boolean;
+    revokedRefreshTokens: number;
+  } | null>(null);
 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
 
@@ -164,6 +178,48 @@ export default function AgentsPage() {
     }
   };
 
+  /**
+   * Rotate a secret — the recovery path for a lost phone or a wiped browser,
+   * without an invite code. The server revokes every JWT minted before the call
+   * and every refresh token of the account; a *self* reset additionally hands
+   * back a fresh pair, which we persist so this console stays signed in.
+   */
+  const handleResetSecret = async () => {
+    if (!client || !resetTarget) return;
+    const target = resetTarget;
+    setResetting(true);
+    try {
+      const result = await client.resetAgentSecret({ agentId: target.agentId });
+      if (result.selfReset && typeof result.token === 'string') {
+        const stored = sessionFromAuth({
+          agentId: result.agentId,
+          role: (result.role ?? 'admin') as never,
+          token: result.token,
+          ...(result.refreshToken === undefined ? {} : { refreshToken: result.refreshToken }),
+          ...(result.refreshExpiresAt === undefined
+            ? {}
+            : { refreshExpiresAt: result.refreshExpiresAt }),
+          ...(result.expiresAt === undefined ? {} : { expiresAt: result.expiresAt }),
+        });
+        if (stored !== null) saveSession(stored);
+      }
+      setResetResult({
+        agentId: result.agentId,
+        name: target.name,
+        secret: result.secret,
+        selfReset: result.selfReset,
+        revokedRefreshTokens: result.revokedRefreshTokens,
+      });
+      setResetTarget(null);
+      showToast(`已重置 ${target.name} 的密钥`, 'success');
+      load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '重置密钥失败', 'error');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const inviteStatus = (invite: InviteRow) => {
     if (invite.status === 'active' && invite.expiresAt <= Date.now()) return 'expired';
     return invite.status;
@@ -202,7 +258,15 @@ export default function AgentsPage() {
               </span>
             )}
           </td>
-          <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+          <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+            <button
+              className="btn btn-ghost"
+              style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
+              onClick={() => setResetTarget(agent)}
+              title="重置密钥：旧密钥、旧 JWT 与该账号所有 refreshToken 立即作废"
+            >
+              重置密钥
+            </button>
             {agent.disabledAt ? null : agent.agentId === signedInAs ? (
               <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>当前账号</span>
             ) : (
@@ -524,6 +588,94 @@ export default function AgentsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div className="modal-overlay" onClick={() => (resetting ? undefined : setResetTarget(null))}>
+          <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 12 }}>
+              重置密钥 · {resetTarget.name}
+            </h2>
+            <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10 }}>
+              <code>{resetTarget.agentId}</code>
+            </p>
+            <ul style={{ fontSize: 13, lineHeight: 1.9, paddingLeft: 18, marginBottom: 12 }}>
+              <li>旧密钥立即失效，无法再登录</li>
+              <li>该账号此前签发的所有 JWT 立即作废</li>
+              <li>已登录设备（手机 / 浏览器）会被断开，需要重新登录</li>
+              {resetTarget.agentId === signedInAs && (
+                <li>
+                  <strong>这是你自己的账号：</strong>当前浏览器会自动用新密钥续接，其他设备需重新登录
+                </li>
+              )}
+            </ul>
+            <p style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 16 }}>
+              新密钥只显示一次，请立刻复制并妥善保存。
+            </p>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setResetTarget(null)}
+                disabled={resetting}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleResetSecret}
+                disabled={resetting}
+              >
+                {resetting ? '重置中...' : '确认重置'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetResult && (
+        <div className="modal-overlay" onClick={() => setResetResult(null)}>
+          <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 12 }}>
+              新密钥已生成 · {resetResult.name}
+            </h2>
+            <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10 }}>
+              用这组凭据在手机 App 或浏览器登录：<code>{resetResult.agentId}</code>
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+              <input
+                readOnly
+                value={resetResult.secret}
+                onFocus={(e) => e.target.select()}
+                style={{
+                  flex: 1,
+                  fontSize: 12,
+                  padding: '10px 12px',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-sm)',
+                  fontFamily: 'monospace',
+                }}
+              />
+              <button className="btn btn-primary" onClick={() => copy(resetResult.secret)}>
+                复制
+              </button>
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 8 }}>
+              关闭后无法再次查看，服务端只保存哈希。忘记只能再重置一次。
+            </p>
+            <p style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              已吊销 {resetResult.revokedRefreshTokens} 个续期凭据
+              {resetResult.selfReset ? ' · 当前浏览器已用新密钥自动续接' : ''}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn btn-primary" onClick={() => setResetResult(null)}>
+                我已保存
+              </button>
+            </div>
           </div>
         </div>
       )}
