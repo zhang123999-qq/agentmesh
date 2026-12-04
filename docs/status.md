@@ -1,5 +1,24 @@
 # 当前状态
 
+## 最新（2026-12-04）
+
+| 范围 | 状态 | 说明 |
+| --- | --- | --- |
+| 邀请体系 P1 | **完成（本地验证 + 真机验收）** | v12 迁移、`invite.create/list/revoke/redeem`、一次性邀请码、`/dashboard/agents`、`/join` 兑换页、`agentmesh invite create` |
+| 邀请体系 P2 | **完成（本地验证）** | 9 档身份预设（`custom` / `security_test` / `auditor` / `operator` / `coder` / `orchestrator` / `reviewer` / `qa` / `mobile_operator`），别名归一化后入库；预设决定 role、技能表与默认频道 |
+| 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（只读不扣次数，`text/markdown` + `no-store` + `noindex`）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板 `docs/templates/invite-agent-guide.md` 构建时拷入 `dist/http/` |
+| 停用账号踢线 | **完成（本地验证）** | 停用（admin `agent.disable`）同时关闭该账号已建 live 会话，不留半活连接 |
+| 移动端 App Links | **完成（模拟器 + 真机验收）** | `https://<域名>/join?code=xxx` 冷启动直达兑换页；release 证书 SHA-256 与线上 `assetlinks.json` 一致 |
+| 热启动黑屏修复 | **完成（模拟器复现 + 修复验证）** | 根因是旧的同页分支做文档级重载（`window.location.replace`），而静态导出只产出 `/join/index.html`、无目录索引重定向 → 空文档黑屏；改为 `history.replaceState` + 订阅换码原地重渲染 |
+
+基线：**953 passed**（2026-12-04；adapters 116 / core 55 / mock-agents 1 / protocol 152 /
+sdk 26 / store 78 / cli 34 / server 432 / web 59），adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **31/31**。schema 版本：**v12**。
+`npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
+
+本轮细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
+[runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
+
 ## 完成度
 
 | 范围 | 状态 | 说明 |
@@ -175,18 +194,19 @@ US-013 的关键语义：
   `bidding_window_closed`），状态仍为 cancelled，行为回归测试通过。
 - review/reassign/cancel 未额外限流（仅 admin，且每次是单条 CAS）；已记录为决策。
 
-## 已实现的 RPC（26 / 26）
+## 已实现的 RPC（31 / 31）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） |
+| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并踢线） |
+| invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，凭一次性码换账号） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
 | message | `message.send` / `message.history` |
 | task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 26 个协议方法均已注册（无 `-32601`）。
+全部 31 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 
@@ -261,13 +281,15 @@ US-018 的关键语义：
 | **覆盖率盲区（6 个高风险文件）** | **已补齐（2026-11-27）** | transport 0→100、errors 41.66→100、framing 68.57→100、system 72.72→100、CLI workspace 0→100、backup 76→94；每文件均做故障注入自检。补测中发现 `system.subscribe` 接线未生效（独立 fix `450b4f6`） |
 | `system.subscribe` 订阅接线 | **已修复（2026-11-27）** | `ctx.session` 从未传递导致 domain 事件订阅不生效；dispatcher/gateway 已接通并补正向集成测试 |
 | 覆盖率门槛未设（当前 advisory） | **已解决（2026-11-30）** | 连续两周 CI 基线稳定后按包设置"基线 −5pp"下限，已转 required；当前基线 ~88% | 按包设置阈值（−5pp），CI job-coverage 转 required，`coverage-exception` label 可放行 |
-| CLI/Web 为空 | US-016/019 | 客户端工具与 Web 后台未落地 |
+| ~~CLI/Web 为空~~ | **已解决（US-016/019）** | `agentmesh` CLI 与 Next.js 后台均落地；Web 自 2026-12-03 起为静态导出（`out/`），供 Caddy 之外的静态服务器与 Android 壳复用 |
 
 ## 下一步
 
-1. **US-016 CLI**：复用 SDK；配置/profile、history 游标、-32007/-32005 UX。
-2. **US-020 `system.subscribe`**（归属与语义已定，见 decisions.md），完成后 RPC 22/22。
-3. **US-019…US-021 Web**（必须复用 SDK；默认只用 `on()`）。
+1. **移动端 e2e 固化**：把热启动两连测（已在 runbook 手动走通）接进 CI 的模拟器 job，防止
+   同页深链退化；同时按发布节奏 bump `versionCode`（当前 1.1 / code 2）。
+2. **邀请体系运维硬化**：邀请码批量签发与到期提醒、`/invite/*` 端点加每 IP 限流（当前只有
+   兑换失败的错误映射，未分桶限流）。
+3. **US-021 剩余项**：配额监控面板、租户级备份（见技术债表）。
 4. **M9 compose 验证**：**已完成（2026-11-28，InstaBox 01）**——`docker compose up`、
    Caddy internal TLS、Linux SIGTERM 优雅关闭（退出码 143、WS 3ms 内关闭、定时器清理）、
    容器内 seed-admin、卷持久化、恢复演练（22 断言 PASS）、容器内 audit（0 漏洞）、

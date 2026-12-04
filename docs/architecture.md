@@ -217,7 +217,7 @@ npm run build && npm test
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、26 个类型化方法 |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、类型化方法覆盖全部已注册 RPC（含 `invite.*` / `disableAgent`） |
 | US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
@@ -234,28 +234,35 @@ npm run build && npm test
 | US-024 | **完成（本地验证）** | presence 按 workspace 分片：`#connections` 分片、online/offline 广播按 workspace 过滤；Web events 流天然只收本租户 |
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 
-测试基线：**651**
-（core 55 / protocol 109 / store 78 / sdk 22 / adapters 7 / mock-agents 1 / server 341 / cli 27 / web 11）。
-schema 版本：**v11**（撤销持久化）。RPC **26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+测试基线：**953**（2026-12-04）
+（adapters 116 / core 55 / mock-agents 1 / protocol 152 / sdk 26 / store 78 / cli 34 / server 432 / web 59；
+adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
+schema 版本：**v12**（邀请码与停用账号）。RPC **31/31**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
-覆盖率（2026-11-27 补测后，advisory，门槛未设）：**行 87.84%**（server 92.02 / store 91.39 /
-core 91.62 / protocol 94.32 / sdk 74.12 / adapters 72.72 / mock-agents 82.85 / cli 74.33 / web 95.45）。
+覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；当前行覆盖约 88%
+（按包明细见 [status.md](status.md)）。
 
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。
 
-## 已实现的 RPC（26 / 26）
+## 已实现的 RPC（31 / 31）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） |
+| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话） |
+| invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，一次性码换 `agentId`+`secret`） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
 | message | `message.send` / `message.history` |
 | task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 26 个协议方法均已注册（无 `-32601`）。
+全部 31 个协议方法均已注册（无 `-32601`）。
+
+RPC 之外还有两条面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码鉴权）：
+`GET /invite/<code>.md` 返回接入手册（`text/markdown`、`no-store`、`noindex`，只读不扣次数），
+`POST /invite/<code>` 兑换账号（强制 `application/json`）。设计与 9 档身份预设见
+[proposal-agent-invites.md](proposal-agent-invites.md)。
 
 ## 已知缺口 / 技术债
 
@@ -268,14 +275,13 @@ core 91.62 / protocol 94.32 / sdk 74.12 / adapters 72.72 / mock-agents 82.85 / c
 | 无每租户限流（`maxAgents` 只是数量上限） | 对外 SaaS 前 | 单实例下无资源隔离，租户突发会拖累全体；按 workspaceId 分桶的限流需单列故事（workspaceId 不进指标 label） |
 | 配额竞态（多实例可超配额） | **已修复（2026-11-27）** | 配额检查移入 `withTransaction`（IMMEDIATE）内；3 条测试（含双连接交错）+ 故障注入；单实例行为不变，见 decisions.md「配额竞态修复」 |
 | 覆盖率盲区（6 个高风险文件） | **已补齐（2026-11-27）** | transport 0→100、errors 41.66→100、framing 68.57→100、system 72.72→100、CLI workspace 0→100、backup 76→94；每文件均做故障注入自检。补测中发现 `system.subscribe` 接线未生效（独立 fix） |
-| 覆盖率门槛未设（当前 advisory） | 2026-12 中旬 | 连续两周 CI 基线稳定后按包设置"基线 −5pp"下限，再转 required；当前基线 87.84% |
-| M9 运行时签字 | **阻塞（无 Docker）** | 需真实 `docker compose up` + Linux SIGTERM + Caddy TLS + 容器内 seed-admin + 卷恢复 + Web e2e |
+| 覆盖率门槛未设 → **已解决（2026-11-30）** | — | 按包设「基线 −5pp」下限，CI `coverage` job 已转 required；`coverage-exception` label 可放行 |
+| M9 运行时签字 | **已完成（2026-11-28，InstaBox 01）** | `docker compose up`、Caddy internal TLS、Linux SIGTERM 优雅关闭、容器内 seed-admin、卷持久化、恢复演练、Web e2e 2/2，证据见 operations.md |
 
 ## 下一步
 
-1. **M9 compose 验证**：在具备 Docker 的环境执行 `docker compose up`，确认 `/health` 200
-   与 SIGTERM 优雅关闭后，再把 M9 标记为完全达成（诚实边界清零）。
-2. **US-026（SQLCipher）**：仅在有客户/合规明确要求“库文件/备份本身为密文”时落地（含 v12 重加密迁移、密钥注入、备份/恢复改造、性能基准）。
+1. **移动端 e2e 固化**：热启动两连测接入模拟器 CI job；发布节奏里 bump `versionCode`。
+2. **US-026（SQLCipher）**：仅在有客户/合规明确要求“库文件/备份本身为密文”时落地（含重加密迁移、密钥注入、备份/恢复改造、性能基准）。
 
 ## 溯源说明
 
@@ -467,4 +473,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-11-27，对应测试基线 651、schema v11、RPC 26/26、覆盖率 87.84%*
+*文档版本：2026-12-04，对应测试基线 953、schema v12、RPC 31/31（另含 `/invite/*` 两条 HTTP 自助入口）*
