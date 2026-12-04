@@ -85,7 +85,9 @@ DB_PATH=data/agentmesh.db \
 ## 健康检查
 
 `GET /health` 返回 `status/version/protocolVersion/uptime/nodeEnv/timestamp/hashChain`。
-WS 有心跳：一个 interval 未回 pong 的 socket 会被 `terminate()`。
+WS 有心跳：连续 **2 轮**（`missedPings >= 2`）没有响应（原生 `pong` 或协议层 `ping` 任一）
+才会 `terminate()`——单轮丢包或短暂锁屏不会误杀，代价是僵尸连接最多多留一个 interval
+（默认 `WS_HEARTBEAT_INTERVAL_MS=30000`，即最多约 60 秒）。
 
 ### 哈希链完整性（US-021C）
 
@@ -259,11 +261,12 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
 - 复现步骤：安装 Docker Engine ≥24 + Compose v2，按「Docker 部署」执行，并用
   `docker compose logs server` 检查启动/关闭，断言上述定时器日志与 `/health.hashChain`。
 
-## token 撤销（US-021D）
+## token 撤销（US-021D / v11 持久化）
 
 - admin 通过 `agent.revokeToken { targetToken }` 撤销单个 token（`jti` 从 token 解出；不记录明文）。
-- 撤销在**进程内存**中生效：仅对当前进程有效，**重启后失效**（token 在 `exp` 前复活）。
+- 撤销**落库**（`revoked_tokens`，v11）：重启后仍生效，进程内 LRU 只是缓存；启动预热失败会阻止服务启动。
 - 撤销命中统一返回 `-32001`（不暴露"已撤销"，避免探测）。
+- 成功撤销同时**吊销目标账号下所有活跃 `refresh_tokens`**，长期客户端不会靠刷新绕回撤销。
 - 紧急整集失效：轮换 `JWT_SECRET` 并重启（见「JWT_SECRET 轮换」）；撤销是细粒度补充。
 - 示例（SDK）：
   ```ts
@@ -279,13 +282,20 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
   在容器/Caddy origin 上跑 e2e（BASE_URL）——这些 CI 默认 job 不覆盖，须人工在 Docker 环境执行并签字。
 - 失败排查：CI badge → Actions 运行日志；本地复现命令见 README「持续集成（CI）」。
 
-## 数据库迁移（v9 / US-022 多租户 schema）
+## 数据库迁移（v1 → v13）
 
-- **当前 schema 版本：v9**（`CURRENT_SCHEMA_VERSION`）。迁移幂等，启动自动执行；独立命令：
+- **当前 schema 版本：v13**（`CURRENT_SCHEMA_VERSION`）。迁移幂等，启动自动执行；独立命令：
   `node apps/server/dist/cli/migrate.js --db <path>`（或容器内 `docker compose exec server ...`）。
-- **v9 内容**：新增 `workspaces` 表并 seed `default`；重建 `channel_members` PK 为
-  `(workspace_id, channel_id, agent_id)`（v3 的 `uq_channel_members_ws` 索引折叠进 PK）。其余表
-  自 v1 起已带 `workspace_id`，无需回填。
+- 版本脉络（详见各包 README 与 changelog）：
+
+  | 版本 | 内容 |
+  | --- | --- |
+  | v9 | 多租户 schema：`workspaces` 表 + seed `default`；`channel_members` PK 加 workspace 维度 |
+  | v10 | 租户生命周期：`invite_code/invite_expires_at/disabled_at/max_agents` |
+  | v11 | `revoked_tokens` 撤销持久化（重启后仍失效） |
+  | v12 | `invites` 一次性邀请码 + `accounts.disabled_at`（停用账号） |
+  | v13 | `refresh_tokens` 刷新令牌（只存 SHA-256，30 天，可轮换） |
+
 - **前向不可逆**：本仓库不提供 down migration。**升级前务必备份**（见「备份与恢复」）：
   迁移失败时用备份替换 `agentmesh.db`（先移除 `-wal`/`-shm`）即可回到迁移前状态。
 - 迁移在单事务内执行，失败自动回滚到迁移前；`channel_members` 重建（建新表→拷→DROP→RENAME）在同一
@@ -408,6 +418,21 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
 - **指标**：`GET /metrics` 的 `agentmesh_revoked_tokens_active`（当前未过期撤销数）。
 - **备份/恢复**：撤销表随库备份；`scripts/production-restore-drill.mjs` 已实测覆盖（恢复后及二次重启后旧 token 仍 -32001，`revoked_tokens_active` 恢复前后一致）。
 - 跨租户撤销：调用者 workspace 必须等于目标 token 的 workspace，否则 -32002。
+
+## 刷新令牌运维（v13）
+
+- 表 `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)`；
+  库里**只有 SHA-256**，明文只在校验/签发瞬间存在于内存与响应里。
+- **有效期**：`REFRESH_TOKEN_TTL_SECONDS`（默认 2592000 = 30 天，上限 31536000 = 365 天）。
+  它决定"多久不打开客户端才需要重新登录"，与 `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 3600 秒）独立。
+- **单次使用 + 原子轮换**：每次 `agent.refresh` 在同一事务里写 `rotated_at` 并插入新行，旧码立刻失效；
+  重复使用旧码返回 `-32001 refresh_invalid`（重放即失效，不需要额外黑名单）。
+- **联锁吊销**：`agent.disable`、`agent.revokeToken` 会吊销该账号全部活跃行；账号 `disabled_at` 非空时
+  即使 refresh 未过期也拒绝续期。
+- **清理**：过期/已吊销行由 DAO 的 `pruneExpired` 清扫（可随备份/维护脚本执行），当前无独立定时器，
+  单实例下体量可忽略；行数增长明显时再挂定时任务。
+- **备份/恢复**：随库备份；恢复到旧备份后，旧备份里仍"活跃"的 refresh 行会重新可用——吊销多发生在
+  安全事件后，恢复演练需一并核对 `refresh_tokens` 的 `revoked_at`。
 
 ## 静态加密（对外 SaaS 部署要求，方案 A）
 

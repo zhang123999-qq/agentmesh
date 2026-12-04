@@ -91,6 +91,7 @@ npx agentmesh agent disable --agent-id agt_旧 \
 | 活跃长连接 | **立刻被服务端关闭**：`4401 account_disabled`（`WsGateway.terminateSessionsByAgent`） |
 | 新建连接 / `agent.authenticate` | `-32002 account is disabled`（不再签发 token） |
 | token 续期（`refreshFrom`） | 同样 `-32002 account is disabled` |
+| refresh token（v13） | 该账号全部活跃行被**同一事务吊销**：`agent.refresh` 一律 `-32001 refresh_invalid`，长期客户端不会隔几小时"自己复活" |
 | 旧 token 发任何 RPC | `-32002 account is disabled`（dispatcher 的 `accountGuard` 每次请求都查） |
 | 审计 | 追加 `account.disabled`，payload 含 `agentId` / `at` / `byAgentId` / `reason` |
 
@@ -112,6 +113,9 @@ npx agentmesh channel list --config <旧 token 的配置> --url wss://agentmesh.
 - c) 旧手机/旧进程侧：连接应立刻断开，重连报 `-32002`。
 - d) 后台 `/dashboard/agents`：旧号显示「已停用」，`admin-v2` 正常。
 - e) 「事件」页：能看到 `account.registered`（`admin-v2`）、手机低权账号的 `account.registered`（带 `inviteId`）、以及 `account.disabled`（带 `byAgentId` 与 `reason`）。
+- f) 旧客户端存的 `refreshToken` 必须失效：抓包或用脚本直接调 `agent.refresh { refreshToken }`，期望
+  `-32001 refresh_invalid`。只验证 `-32002` 是不够的——`agent.refresh` 在账号停用时走的也是 `-32001`
+  分支，两者都不能让旧机器拿回访问权。
 
 ## 误停用的救援
 

@@ -42,7 +42,7 @@ sdk 28 / store 85 / cli 34 / server 444 / web 64），adapters 另有 10 条历�
 | US-021B | **完成（本地验证，P1 已核实并修复空转 bug）** | 定时 compaction：OR-Set tombstone 清理，默认关闭，可配置间隔，优雅关闭清理；`verify:docker` 显式断言定时器 start/clear |
 | US-021G | **完成（本地验证 + e2e 已执行，2026-11-28）** | Web 测试基线：单元 7 + 集成 4 纳入 verify；e2e 脚本已在 InstaBox 01 真实栈上跑通 2/2（登录页渲染 + 登录→建频道→发消息可见），M9 第 10 项同证 |
 | US-021C | **完成（本地验证）** | 事件哈希链定期校验：分批 verify、启动一次 + 定时（默认 1h）、`/health.hashChain`、verify:docker 定时器断言 |
-| US-021D | **完成（本地验证）** | token 撤销：`agent.revokeToken`（admin，23/23）、进程内 LRU + verify 校验、重启不保留（文档）；2026-11-28 起撤销同时关闭已建 live 会话（4401 `token_revoked`，见下） |
+| US-021D | **完成（本地验证）** | token 撤销：`agent.revokeToken`（admin，23/23）、进程内 LRU + verify 校验；2026-11-28 起撤销同时关闭已建 live 会话（4401 `token_revoked`）；v11 起落库持久化（见下一行 followup） |
 | US-021E | **已锁死（2026-11-23）** | 多租户设计：workspace 一等公民、23 RPC 归属表、presence 隔离、拆 US-022…025 |
 | US-021F | **评估完成：仍不做** | SQLCipher：现状/触发/成本/风险/复审条件已记 decisions.md |
 | US-022 | **完成（本地验证）** | v9 多租户 schema：`workspaces` 表 + seed default；`channel_members` PK 加 workspace 维度；无回填；前向不可逆（先备份） |
@@ -51,9 +51,9 @@ sdk 28 / store 85 / cli 34 / server 444 / web 64），adapters 另有 10 条历�
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线：**695**（2026-11-28 三个次要发现修复后：+13）
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 979**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
-schema 版本：**v11**（撤销持久化）。RPC **26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率（2026-11-28，advisory，门槛未设）：**行 88.15%**（server 92.09 / store 91.39 /
 core 91.62 / protocol 95.45 / sdk 78.48 / adapters 72.72 / mock-agents 82.85 / cli 74.33 / web 89.06）。
@@ -196,11 +196,11 @@ US-013 的关键语义：
   `bidding_window_closed`），状态仍为 cancelled，行为回归测试通过。
 - review/reassign/cancel 未额外限流（仅 admin，且每次是单条 CAS）；已记录为决策。
 
-## 已实现的 RPC（31 / 31）
+## 已实现的 RPC（32 / 32）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并踢线） |
+| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，凭一次性码换账号） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
 | message | `message.send` / `message.history` |
@@ -208,7 +208,7 @@ US-013 的关键语义：
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 31 个协议方法均已注册（无 `-32601`）。
+全部 32 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 
@@ -222,7 +222,7 @@ US-014 的关键语义：
   `strict` = 只回调、由调用方 `resync()`。`resyncChannelHistory()` 按
   `message.history` 循环拉取并按 seq 去重。
 - `sendRaw` 提供原样发送逃生舱，**不保证类型、不参与去重**。
-- 类型化方法覆盖当前 **23** 个已注册 RPC（含 US-021D `agent.revokeToken`）；无未实现项。
+- 类型化方法覆盖当前 **32** 个已注册 RPC（全部，含 US-021D `agent.revokeToken` 与 v13 `agent.refresh`）；无未实现项。
 - `message.history` 的 `total` 已重命名为 **`channelTotal`**（频道消息总数，
   不是本页条数）；`message.history` / `task.bid` / `task.award` 参数 schema 已补进
   `packages/protocol/src/params.ts`。
