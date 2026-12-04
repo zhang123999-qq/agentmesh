@@ -9,6 +9,7 @@ import {
   REFRESH_LEAD_SECONDS,
   refreshTokenUsable,
   saveSession,
+  sessionFailureReason,
   sessionFromAuth,
   SESSION_STORAGE_KEY,
   type SessionStorage,
@@ -220,5 +221,29 @@ describe('refresh-aware session lifecycle (v13)', () => {
     const loaded = loadSession(storage);
     expect(loaded).toEqual({ token, agentId: 'agt_1', role: 'admin' });
     expect(loaded?.refreshToken).toBeUndefined();
+  });
+});
+
+describe('sessionFailureReason', () => {
+  it('maps a dead JWT or refresh token to expired', () => {
+    expect(sessionFailureReason({ code: -32001 })).toBe('expired');
+    // A 4401 close is the same verdict surfaced through the transport.
+    expect(sessionFailureReason({ code: 4401 })).toBe('expired');
+    expect(sessionFailureReason({ code: -32001, data: { reason: 'refresh_invalid' } })).toBe('expired');
+  });
+
+  it('maps a suspended account to disabled, whatever the code', () => {
+    expect(sessionFailureReason({ code: -32002, data: { reason: 'account_disabled' } })).toBe(
+      'disabled',
+    );
+    // The dispatcher guard answers -32002 without a reason for some calls.
+    expect(sessionFailureReason({ code: -32002 })).toBe('disabled');
+  });
+
+  it('keeps transient failures transient', () => {
+    expect(sessionFailureReason(new Error('network down'))).toBeNull();
+    expect(sessionFailureReason({ code: -32000 })).toBeNull();
+    expect(sessionFailureReason(null)).toBeNull();
+    expect(sessionFailureReason('boom')).toBeNull();
   });
 });

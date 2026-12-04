@@ -222,3 +222,28 @@ export function isAuthError(error: unknown): boolean {
     (error as { code?: unknown }).code === -32001
   );
 }
+
+/**
+ * Why a session is unrecoverable. `expired` = the JWT *and* the refresh token
+ * were rejected (`-32001`); `disabled` = the account was switched off
+ * (`-32002 account_disabled`), which no retry can fix.
+ */
+export type SessionFailure = 'expired' | 'disabled';
+
+/**
+ * Classify a terminal auth failure. `null` means "transient — keep the session
+ * and try again", which is the right answer for network errors.
+ *
+ * `isAuthError` is deliberately narrower (it only knows `-32001` and drives the
+ * reconnect path); this helper is what tells the UI *which* Chinese sentence to
+ * show once the refresh token is refused too.
+ */
+export function sessionFailureReason(error: unknown): SessionFailure | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  const reason = (error as { data?: { reason?: unknown } }).data?.reason;
+  if (reason === 'account_disabled') return 'disabled';
+  if (code === -32001 || code === 4401) return 'expired';
+  if (code === -32002) return 'disabled';
+  return null;
+}

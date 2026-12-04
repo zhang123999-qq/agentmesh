@@ -11,7 +11,9 @@ import {
   needsRefresh,
   refreshTokenUsable,
   saveSession,
+  sessionFailureReason,
   sessionFromAuth,
+  type SessionFailure,
 } from './session';
 import { defaultWsUrl, loadWsUrlOverride, saveWsUrlOverride, clearWsUrlOverride } from './ws-url';
 
@@ -19,6 +21,8 @@ import { defaultWsUrl, loadWsUrlOverride, saveWsUrlOverride, clearWsUrlOverride 
 const PING_INTERVAL_MS = 25_000;
 /** How often the session is checked for the upcoming-expiry rotation. */
 const SESSION_CHECK_INTERVAL_MS = 60_000;
+
+export type { SessionFailure } from './session';
 
 interface SdkContextValue {
   client: AgentMeshClient | null;
@@ -37,6 +41,16 @@ interface SdkContextValue {
   agentId: string | null;
   /** True while a stored session is being restored on mount. */
   authRestoring: boolean;
+  /**
+   * The socket is bound to an identity *and* the UI knows who it is. Pages that
+   * immediately call an authenticated RPC (chat's `channel.list`) must wait for
+   * this instead of firing on `agentId` alone — the identity is known a beat
+   * before the handshake completes, which used to render "no channels yet".
+   */
+  sessionReady: boolean;
+  /** Set once a session is unrecoverable, so the UI can explain why. */
+  sessionFailure: SessionFailure | null;
+  clearSessionFailure: () => void;
   /** Endpoint currently in use (runtime override, else the build-time value). */
   serverUrl: string;
   /** Persist an operator-supplied endpoint for the next connection. */
@@ -63,6 +77,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
   const [isAdmin, setIsAdmin] = useState(false);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [authRestoring, setAuthRestoring] = useState(true);
+  const [sessionFailure, setSessionFailure] = useState<SessionFailure | null>(null);
   const [serverUrl, setServerUrlState] = useState(initialUrl ?? defaultWsUrl());
   /** Single-flight guard: concurrent triggers share one rotation. */
   const refreshingRef = useRef<Promise<boolean> | null>(null);
@@ -76,10 +91,17 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
   const serverUrlRef = useRef(serverUrl);
   serverUrlRef.current = serverUrl;
 
-  const forgetSession = useCallback(() => {
+  /**
+   * Drop an unrecoverable session and remember *why*, so the UI can say
+   * 「登录已过期」 or 「账号已被停用」 instead of leaking an SDK error string.
+   * The first reason wins: a `-32002 account_disabled` from the rotation must
+   * not be overwritten by the generic "expired" fallback of the caller.
+   */
+  const failSession = useCallback((reason: SessionFailure) => {
     clearSession();
     setIsAdmin(false);
     setAgentId(null);
+    setSessionFailure((prev) => prev ?? reason);
   }, []);
 
   const connect = useCallback(
@@ -102,7 +124,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
           // page, try the long-lived refresh token: only if that fails too is
           // the login really gone.
           void rotateRef.current().then((rotated) => {
-            if (!rotated) forgetSession();
+            if (!rotated) failSession(sessionFailureReason(evt.error) ?? 'expired');
           });
         }
       });
@@ -115,7 +137,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
       }
       return newClient;
     },
-    [forgetSession],
+    [failSession],
   );
 
   /**
@@ -161,10 +183,15 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
         saveSession(next);
         setAgentId(next.agentId);
         setIsAdmin(next.role === 'admin');
+        setSessionFailure(null);
         return true;
       } catch (err) {
-        if (isAuthError(err)) {
-          clearSession();
+        // `agent.refresh` is whitelisted for anonymous sockets server-side: the
+        // refresh token *is* the credential, so a dead JWT in the handshake
+        // cannot block renewal. What can block it is a terminal rejection.
+        const reason = sessionFailureReason(err);
+        if (reason !== null) {
+          failSession(reason);
           return false;
         }
         console.error('session refresh failed (will retry)', err);
@@ -177,7 +204,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
     } finally {
       refreshingRef.current = null;
     }
-  }, [connect]);
+  }, [connect, failSession]);
 
   rotateRef.current = rotateSession;
 
@@ -205,7 +232,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
       setStatus(evt.status);
       if (evt.status === 'closed' && isAuthError(evt.error)) {
         void rotateSession().then((rotated) => {
-          if (!rotated) forgetSession();
+          if (!rotated) failSession(sessionFailureReason(evt.error) ?? 'expired');
         });
       }
     });
@@ -233,7 +260,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
           console.error('connect failed', err);
           if (stored !== null && isAuthError(err)) {
             void rotateSession().then((rotated) => {
-              if (!rotated) forgetSession();
+              if (!rotated) failSession(sessionFailureReason(err) ?? 'expired');
             });
           }
           if (!cancelled) setAuthRestoring(false);
@@ -247,7 +274,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
       unsubStatus();
       client.close();
     };
-  }, [initialUrl, initialToken, rotateSession, forgetSession]);
+  }, [initialUrl, initialToken, rotateSession, failSession]);
 
   /**
    * Liveness + rotation loop.
@@ -367,12 +394,16 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
     setStatus('closed');
     setIsAdmin(false);
     setAgentId(null);
+    setSessionFailure(null);
   };
 
   const markAuthenticated = (id: string, role: string) => {
     setAgentId(id);
     setIsAdmin(role === 'admin');
+    setSessionFailure(null);
   };
+
+  const clearSessionFailure = useCallback(() => setSessionFailure(null), []);
 
   const setServerUrl = useCallback((url: string) => {
     const value = url.trim();
@@ -397,6 +428,10 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
         isAdmin,
         agentId,
         authRestoring,
+        sessionReady:
+          !authRestoring && agentId !== null && status === 'connected' && clientRef.current !== null,
+        sessionFailure,
+        clearSessionFailure,
         serverUrl,
         setServerUrl,
       }}

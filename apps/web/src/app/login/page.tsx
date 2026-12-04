@@ -24,6 +24,17 @@ export default function LoginPage() {
   }, []);
   const redirectTo = searchParams.get('redirect') || (native ? '/chat' : '/dashboard');
 
+  // Why we were sent here, when it was not the user's own doing. `SdkProvider`
+  // clears an unrecoverable session and redirects with `?reason=`, so the login
+  // screen explains itself instead of silently reappearing.
+  const reason = searchParams.get('reason');
+  const notice =
+    reason === 'disabled'
+      ? '账号已被停用，请联系管理员'
+      : reason === 'expired'
+        ? '登录已过期，请重新登录'
+        : '';
+
   // A test build can carry its account, so the form arrives already filled and
   // the only thing left to do is tap 登录 (the chat page normally logs in by
   // itself before this screen is ever reached).
@@ -116,6 +127,22 @@ export default function LoginPage() {
           <p style={{ marginBottom: 16, fontSize: 12, color: 'var(--fg-muted)' }}>
             本安装包已内置测试账号，直接点「登录」即可。
           </p>
+        )}
+
+        {notice && (
+          <div
+            role="status"
+            style={{
+              marginBottom: 16,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--warning)',
+              background: 'rgba(240, 180, 41, 0.08)',
+              fontSize: 13,
+            }}
+          >
+            {notice}
+          </div>
         )}
 
         {error && (

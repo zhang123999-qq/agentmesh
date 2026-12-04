@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import { AppUrlListener } from '@/components/AppUrlListener';
+import { SessionExpiryWatcher } from '@/components/SessionExpiryWatcher';
 import { Providers } from './page';
 import './globals.css';
 
@@ -26,6 +27,7 @@ export default function RootLayout({
       <body className={inter.className}>
         <Providers>
           <AppUrlListener />
+          <SessionExpiryWatcher />
           {children}
         </Providers>
       </body>

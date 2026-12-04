@@ -82,6 +82,7 @@ import {
   type RpcDispatcher,
   type SystemErrorNotifier,
 } from '../dispatcher.js';
+import { RegistrationLimiter } from '../modules/accounts.js';
 import {
   buildAckFrame,
   buildGapTooLargeFrame,
@@ -102,12 +103,32 @@ import {
   type WsSubscription,
 } from './session.js';
 
-/** Methods callable before the socket is authenticated. */
+/**
+ * Methods callable before the socket is authenticated.
+ *
+ * `agent.refresh` belongs here for the same reason `agent.authenticate` does:
+ * the credential travels *in the params*, not on the socket. A client whose JWT
+ * expired while the socket was down reconnects anonymously by design (see
+ * `apps/web/src/lib/sdk-provider.tsx`), so gating the call on a pre-existing
+ * socket identity made silent renewal impossible across an expiry window.
+ * The refresh token itself is checked by the service, and the per-IP budget
+ * below bounds brute-force attempts.
+ */
 export const ANONYMOUS_WS_METHODS: readonly string[] = [
   METHODS.agent.register,
   METHODS.agent.authenticate,
+  METHODS.agent.refresh,
   METHODS.invite.redeem,
 ];
+
+/**
+ * Per-IP budget for anonymous `agent.refresh` attempts. Same shape as the
+ * registration limiter: refresh tokens are 256-bit random, so this is about
+ * bounding abuse (CPU, log volume, token grinding) rather than stopping a
+ * realistic guess.
+ */
+export const DEFAULT_REFRESH_ATTEMPT_LIMIT_MAX = 30;
+export const DEFAULT_REFRESH_ATTEMPT_LIMIT_WINDOW_MS = 60_000;
 
 /**
  * Methods throttled by the *agent* bucket. Sending a message is the write path
@@ -174,6 +195,12 @@ export interface WsGatewayOptions {
   /** Methods callable while unauthenticated. */
   readonly anonymousMethods?: readonly string[];
   /**
+   * Per-IP budget for anonymous `agent.refresh` calls (default 30 / 60 s).
+   * Only consulted while the socket is unauthenticated: an already-bound
+   * socket is bounded by the connection and agent buckets instead.
+   */
+  readonly refreshAttemptLimit?: { readonly max: number; readonly windowMs: number };
+  /**
    * Subscribe to `events.onAppend` and push new notification events to live
    * sockets (default `true`). Tests that only exercise resume/framing turn it
    * off so an append does not arrive twice (live + replay).
@@ -210,6 +237,8 @@ export class WsGateway {
   readonly #agentLimit: BucketLimits;
   readonly #agentRateLimitedMethods: ReadonlySet<string>;
   readonly #anonymousMethods: ReadonlySet<string>;
+  /** Per-IP budget for anonymous refresh attempts (see `#mayCall` callers). */
+  readonly #refreshLimiter: RegistrationLimiter;
   readonly #clock?: () => number;
   /** Unsubscribe handle for the `events.onAppend` live-push feed. */
   #unsubscribeAppend?: () => void;
@@ -253,6 +282,12 @@ export class WsGateway {
       options.agentRateLimitedMethods ?? DEFAULT_AGENT_RATE_LIMITED_METHODS,
     );
     this.#anonymousMethods = new Set(options.anonymousMethods ?? ANONYMOUS_WS_METHODS);
+    this.#refreshLimiter = new RegistrationLimiter({
+      max: options.refreshAttemptLimit?.max ?? DEFAULT_REFRESH_ATTEMPT_LIMIT_MAX,
+      windowMs:
+        options.refreshAttemptLimit?.windowMs ?? DEFAULT_REFRESH_ATTEMPT_LIMIT_WINDOW_MS,
+      ...(this.#clock === undefined ? {} : { clock: this.#clock }),
+    });
 
     this.#wss = new WebSocketServer({
       server: options.server,
@@ -670,6 +705,41 @@ export class WsGateway {
 
     if (frame.kind === 'request' || frame.kind === 'notification') {
       const method = frame.method;
+
+      // ---- anonymous refresh budget (per remote address) ----
+      // `agent.refresh` is callable before the socket is bound, so the only
+      // thing standing between an attacker and unbounded token grinding is
+      // this budget. It mirrors the registration limiter; a rejected attempt
+      // is `-32005` and the socket stays open (a legitimate client retries).
+      if (!session.authenticated && method === METHODS.agent.refresh) {
+        const key = session.remoteAddress ?? 'unknown';
+        const attempt = this.#refreshLimiter.check(key);
+        if (!attempt.allowed) {
+          this.#logger.warn({
+            sessionId: session.id,
+            remote: key,
+            method,
+            scope: 'refresh',
+            retryAfterMs: attempt.retryAfterMs,
+            msg: 'ws.rate_limited',
+          });
+          if (isRequest) {
+            session.send(
+              errorResponseFrame(
+                requestId,
+                JsonRpcErrorCode.RateLimited,
+                'Too many refresh attempts',
+                {
+                  scope: 'refresh',
+                  limit: DEFAULT_REFRESH_ATTEMPT_LIMIT_MAX,
+                  retryAfterMs: attempt.retryAfterMs,
+                },
+              ),
+            );
+          }
+          return;
+        }
+      }
 
       // ---- authentication gate ----
       if (!this.#mayCall(session, method, frame.params)) {
