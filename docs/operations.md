@@ -294,7 +294,7 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
   | v10 | 租户生命周期：`invite_code/invite_expires_at/disabled_at/max_agents` |
   | v11 | `revoked_tokens` 撤销持久化（重启后仍失效） |
   | v12 | `invites` 一次性邀请码 + `accounts.disabled_at`（停用账号） |
-  | v13 | `refresh_tokens` 刷新令牌（只存 SHA-256，30 天，可轮换） |
+  | v13 | `refresh_tokens` 刷新令牌（只存 SHA-256，默认 90 天滚动，可轮换） |
 
 - **前向不可逆**：本仓库不提供 down migration。**升级前务必备份**（见「备份与恢复」）：
   迁移失败时用备份替换 `agentmesh.db`（先移除 `-wal`/`-shm`）即可回到迁移前状态。
@@ -423,8 +423,10 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
 
 - 表 `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)`；
   库里**只有 SHA-256**，明文只在校验/签发瞬间存在于内存与响应里。
-- **有效期**：`REFRESH_TOKEN_TTL_SECONDS`（默认 2592000 = 30 天，上限 31536000 = 365 天）。
-  它决定"多久不打开客户端才需要重新登录"，与 `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 3600 秒）独立。
+- **有效期**：`REFRESH_TOKEN_TTL_SECONDS`（默认 7776000 = 90 天，上限 31536000 = 365 天）。
+  它决定"多久不打开客户端才需要重新登录"，与 `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 86400 = 24 小时）独立。
+  滚动语义不变：每次静默续期都会换发新的 refreshToken，所以**一直在用的设备永远不会因为 TTL 到期被请出**，
+  90 天只约束"完全没打开过"的闲置窗口。
 - **单次使用 + 原子轮换**：每次 `agent.refresh` 在同一事务里写 `rotated_at` 并插入新行，旧码立刻失效；
   重复使用旧码返回 `-32001 refresh_invalid`（重放即失效，不需要额外黑名单）。
 - **联锁吊销**：`agent.disable`、`agent.revokeToken` 会吊销该账号全部活跃行；账号 `disabled_at` 非空时

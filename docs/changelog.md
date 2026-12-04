@@ -2,6 +2,30 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 令牌默认寿命上调（24 小时 JWT / 90 天 refresh）
+
+**测试基线：1006**（只改断言、未加用例；覆盖率阈值未改，零新增 `.skip`，`npm audit` 0）。
+
+默认值上调（配置层，无 schema / 无 RPC 变更，**不重打 APK**）：
+
+| 变量 | 原默认 | 新默认 | 上限（不变） |
+| --- | --- | --- | --- |
+| `JWT_EXPIRES_IN_SECONDS` | `3600`（1 小时） | **`86400`（24 小时）** | `2592000`（30 天） |
+| `REFRESH_TOKEN_TTL_SECONDS` | `2592000`（30 天） | **`7776000`（90 天）** | `31536000`（365 天） |
+
+| 层 | 改动 |
+| --- | --- |
+| server | `config.ts` 两个 `DEFAULT_*` 常量改为 `60*60*24` / `60*60*24*90`（注释写产品理由）；`auth/token.ts` 的 `DEFAULT_TOKEN_TTL_SECONDS` 同步为 24 小时并注明须与 `config` 一致；`invite-guide.ts` 引导文案"默认 1 小时"改"默认 24 小时" |
+| 部署 | `docker/compose.yaml` server `environment` 显式写 `${JWT_EXPIRES_IN_SECONDS:-86400}` / `${REFRESH_TOKEN_TTL_SECONDS:-7776000}`；`docker/.env.example` 追加同名两项与注释（仓库唯一 env 模板） |
+| 文档 | `README.md`、`docs/operations.md`、`docs/architecture.md`、`docs/security.md`、`docs/mobile-android.md`、`docs/decisions.md`（新增决策章节）、`docs/status.md`、`docs/templates/invite-agent-guide.md`、`docker/README.md`、`apps/server/README.md` |
+
+改了 30 天 / 1 小时的工程口径即两处断言（`auth.test.ts` 锁 `86_400` 并交叉断言与 `config` 默认一致，
+`accounts.test.ts` 用 `DEFAULT_JWT_EXPIRES_IN_SECONDS` 计算期望 `exp`），不再硬编码字面量。
+
+客户端未改：续期触发点是 `exp - 5min`（`REFRESH_LEAD_SECONDS=300`），与 TTL 大小无关；
+86400 推 `exp*1000` 远小于 `Number.MAX_SAFE_INTEGER`，无溢出。**诚实边界**：90 天窗口属于
+"闲置才到期"的滚动语义，本次只做配置与单测层面的验证，未做真实 90 天长跑。
+
 ## 2026-12-04 — 双端统一登录 + 后台重置密钥（1.2.1）
 
 **测试基线：1006**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /

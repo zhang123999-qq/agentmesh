@@ -17,6 +17,7 @@ import { buildServer, type ServerStore } from '../src/app.js';
 import { secretHashMatches } from '../src/auth/credentials.js';
 import { createTokenService, type TokenService } from '../src/auth/token.js';
 import { runSeedAdmin } from '../src/cli/seed-admin.js';
+import { DEFAULT_JWT_EXPIRES_IN_SECONDS } from '../src/config.js';
 import type { DispatchContext, DispatchOutcome } from '../src/dispatcher.js';
 import { RpcDispatcher } from '../src/dispatcher.js';
 import { AccountsService, RegistrationLimiter, registerAccountsModule } from '../src/modules/accounts.js';
@@ -141,7 +142,7 @@ describe('agent.register', () => {
 
     const claims = await h.tokens.verify(result.token);
     expect(claims).toMatchObject({ agentId: 'agt_1', role: 'agent', workspaceId: 'default' });
-    expect(claims.expiresAt).toBe(Math.floor(CLOCK / 1000) + 3600);
+    expect(claims.expiresAt).toBe(Math.floor(CLOCK / 1000) + DEFAULT_JWT_EXPIRES_IN_SECONDS);
 
     const stored = h.repos.accounts.get('agt_1');
     expect(stored).toMatchObject({

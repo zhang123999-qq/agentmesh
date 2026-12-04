@@ -14,8 +14,8 @@ plugin registry and pino structured logging.
 | `HOST` | `0.0.0.0` | Bind interface. |
 | `DB_PATH` | `data/agentmesh.db` | SQLite path (`:memory:` allowed). |
 | `JWT_SECRET` | dev placeholder | **Required** when `NODE_ENV=production`; min 16 chars. |
-| `JWT_EXPIRES_IN_SECONDS` | `3600` | Access-token lifetime, 1…2592000 seconds. |
-| `REFRESH_TOKEN_TTL_SECONDS` | `2592000` | Refresh-token lifetime (30 days), 1…31536000 seconds. Independent of the access token: it is how long a client can stay logged in without the secret. |
+| `JWT_EXPIRES_IN_SECONDS` | `86400` | Access-token lifetime (24 h), 1…2592000 seconds. Long enough that a resident client renews about once a day; a revoked token still dies within a day. |
+| `REFRESH_TOKEN_TTL_SECONDS` | `7776000` | Refresh-token lifetime (90 days), 1…31536000 seconds. Rolling: every silent renewal issues a new one, so 90 days bounds *idle* time, not total. Independent of the access token: it is how long a client can stay logged in without the secret. |
 | `JWT_ISSUER` | `agentmesh` | Written as `iss` and required on every token. |
 | `ALLOW_ADMIN_SELF_REGISTER` | `false` | Allow `agent.register` with `role: "admin"`. |
 | `DEMO_MODE` | `false` | Force `AlwaysExploreForDemo` for deterministic US-017 demo runs (US-009). |

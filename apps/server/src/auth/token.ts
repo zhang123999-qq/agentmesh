@@ -31,7 +31,14 @@ import type { TokenRevocationRegistry } from './revocation.js';
 
 /** Only one algorithm is accepted; nothing else can be negotiated in. */
 export const TOKEN_ALGORITHM = 'HS256';
-export const DEFAULT_TOKEN_TTL_SECONDS = 3600;
+/**
+ * Fallback lifetime when a `TokenService` is built without an explicit TTL.
+ *
+ * Mirrors `config.DEFAULT_JWT_EXPIRES_IN_SECONDS` (24 h) and is asserted equal
+ * in `test/auth.test.ts`; kept as a literal so `auth/` stays free of a
+ * dependency on the environment module.
+ */
+export const DEFAULT_TOKEN_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 export const DEFAULT_TOKEN_ISSUER = 'agentmesh';
 const DEFAULT_TOKEN_AUDIENCE = 'agentmesh';
 /** Tolerate small clock skew between token issuer and checker. */

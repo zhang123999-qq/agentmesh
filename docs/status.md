@@ -8,7 +8,7 @@
 | 邀请体系 P2 | **完成（本地验证）** | 9 档身份预设（`custom` / `security_test` / `auditor` / `operator` / `coder` / `orchestrator` / `reviewer` / `qa` / `mobile_operator`），别名归一化后入库；预设决定 role、技能表与默认频道 |
 | 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（只读不扣次数，`text/markdown` + `no-store` + `noindex`）、`GET /invite/<code>/agentmesh-listener.mjs`（零依赖监听脚本，同源只读校验）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板与脚本构建时拷入 `dist/http/`，脚本有 e2e（`spawn node` 与真实服务端联调）防手册漂移 |
 | 停用账号踢线 | **完成（本地验证）** | 停用（admin `agent.disable`）同时关闭该账号已建 live 会话，不留半活连接 |
-| 长连接无感续期 | **完成（本地验证）** | v13 `refresh_tokens`（只存 sha256、单次使用原子轮换、默认 30 天）+ `agent.refresh`；`agent.disable` / `agent.revokeToken` 联动吊销；SDK `refresh()`；Web 过期前 5 分钟或 `-32001` 静默换新，刷新令牌失效才回登录页 |
+| 长连接无感续期 | **完成（本地验证）** | v13 `refresh_tokens`（只存 sha256、单次使用原子轮换、默认 90 天滚动）+ `agent.refresh`；默认 JWT 24 小时；`agent.disable` / `agent.revokeToken` 联动吊销；SDK `refresh()`；Web 过期前 5 分钟或 `-32001` 静默换新，刷新令牌失效才回登录页 |
 | 心跳容忍 | **完成（本地验证）** | `sweepHeartbeat()` 改为连续 2 次未响应才 `terminate`；应用层 `ping` 也算存活（浏览器/WebView 无法回原生 pong）；客户端可见时 25s 一次 ping，Capacitor `appStateChange` 回前台即健康检查/重连 |
 | 移动端 App Links | **完成（模拟器 + 真机验收）** | `https://<域名>/join?code=xxx` 冷启动直达兑换页；release 证书 SHA-256 与线上 `assetlinks.json` 一致 |
 | 热启动黑屏修复 | **完成（模拟器复现 + 修复验证）** | 根因是旧的同页分支做文档级重载（`window.location.replace`），而静态导出只产出 `/join/index.html`、无目录索引重定向 → 空文档黑屏；改为 `history.replaceState` + 订阅换码原地重渲染 |

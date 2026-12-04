@@ -197,10 +197,12 @@ cd F:\代码\agentmesh\apps\web\android
   浏览器后台仍只允许 `admin`——两者的权限边界不一样，别把 APK 当成"后台的手机版"。
 - **APK 里没有后台页面**：`/dashboard/*` 在原生壳内不可达，`/dashboard/tasks/detail` 这类页面只存在于浏览器端。
 - **没有推送**：后台被系统挂起后收不到新任务通知，需要 FCM + 服务端推送才能补。
-- **长时间不活动不再掉线（v13）**：JWT 默认 1 小时（`JWT_EXPIRES_IN_SECONDS`），但登录时服务端同时发
-  `refreshToken`（默认 30 天）。客户端把两者同级存 `localStorage`（**secret 从不落盘**），在 JWT 到期前
-  5 分钟、或重连撞到 `-32001` 时静默调 `agent.refresh` 换新；**只有 refreshToken 也失效**（过期/吊销/账号停用）
-  才退回登录页。切回前台（Capacitor `appStateChange`）会立刻做一次健康检查 + 需要时续期。
+- **长时间不活动不再掉线（v13；服务端默认值自 2026-12-04 起为 24 h / 90 天，客户端无需升级）**：JWT 默认 24 小时
+  （`JWT_EXPIRES_IN_SECONDS=86400`），登录时服务端同时发 `refreshToken`（默认 90 天，
+  `REFRESH_TOKEN_TTL_SECONDS=7776000`，滚动换发）。客户端把两者同级存 `localStorage`
+  （**secret 从不落盘**），在 JWT 到期前 5 分钟、或重连撞到 `-32001` 时静默调 `agent.refresh` 换新；
+  **只有 refreshToken 也失效**（过期/吊销/账号停用）才退回登录页。切回前台（Capacitor `appStateChange`）
+  会立刻做一次健康检查 + 需要时续期。
 - **弱网不再一刀切**：服务端心跳改成连续 2 轮没响应才 `terminate`；客户端可见时每 25 秒发应用层 `ping`
   （浏览器/WebView 回不了原生 pong，协议 `ping` 也算存活）。锁屏一分钟再回来通常是原地继续，不是重连。
 - **WebView 主题**：`next/font` 的 Inter 在构建时已自托管，离线可用；如果需要中文思源字体需另行打包。

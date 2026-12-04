@@ -63,6 +63,12 @@ services:
       DB_PATH: /app/data/agentmesh.db
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost}
+      # One login per quarter: a 24 h access token means the socket renews once a
+      # day instead of every hour, and a 90-day refresh token keeps a phone that
+      # sat unused in a drawer signed in. Both are bounded by the server's own
+      # limits (30 d / 365 d), so a typo here fails loudly instead of silently.
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-86400}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-7776000}
       # open (default) allows anonymous agent.register; invite-only closes it.
       REGISTER_MODE: ${REGISTER_MODE:-open}
       # local = child_process (demo only); docker = one-shot container per task.

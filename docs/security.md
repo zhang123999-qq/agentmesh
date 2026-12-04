@@ -33,8 +33,10 @@
 
 - **形态**：32 字节 CSPRNG → base64url（43 字符）。库内**只存 SHA-256**（`token_hash`，主键），
   泄露库文件不等于拿到可用凭证——与账号 secret 同一套判断（随机值足够长，裸 SHA-256 即可，不需 KDF）。
-- **有效期**：默认 30 天（`REFRESH_TOKEN_TTL_SECONDS` 可调，上限 365 天）。`expires_at` 存 **epoch 秒**
+- **有效期**：默认 90 天（`REFRESH_TOKEN_TTL_SECONDS` 可调，上限 365 天）。`expires_at` 存 **epoch 秒**
   以对齐 JWT `exp`，其余时间戳仍是毫秒——DAO 内统一经 `toSeconds()` 换算，避免单位漂移静默失效。
+  90 天是**闲置**窗口而非总寿命：每次轮换都从当次签发重新计时，一直在用的设备不会到期；
+  它同时是本项目里"设备丢失后最晚多久失效"的上界（配合 `agent.disable`/密钥重置可立即切断）。
 - **单次使用 + 原子轮换**：`agent.refresh` 在一个事务里给旧行盖 `rotated_at` 并插入新行；旧码重放、
   `rotated_at`/`revoked_at` 非空、已过期、账号或工作区被停用，**统一** `-32001 refresh_invalid`
   （不区分"不存在"和"已用过"，不做凭证探针）。

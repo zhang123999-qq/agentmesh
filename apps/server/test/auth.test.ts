@@ -58,10 +58,13 @@ describe('TokenService', () => {
     expect(tokens.expirationFor(1_700_000_000)).toBe(1_700_000_120);
   });
 
-  it('defaults to a 1h lifetime', () => {
+  it('defaults to a 24h lifetime, matching the config default', () => {
     const tokens = new TokenService({ secret: SECRET });
     expect(tokens.expiresInSeconds).toBe(DEFAULT_TOKEN_TTL_SECONDS);
-    expect(DEFAULT_TOKEN_TTL_SECONDS).toBe(3600);
+    expect(DEFAULT_TOKEN_TTL_SECONDS).toBe(86_400);
+    // The two literals must not drift: `auth/token.ts` cannot import `config.ts`,
+    // so this assertion is the only thing keeping them in step.
+    expect(DEFAULT_TOKEN_TTL_SECONDS).toBe(DEFAULT_JWT_EXPIRES_IN_SECONDS);
     expect(tokens.issuer).toBe(DEFAULT_JWT_ISSUER);
   });
 

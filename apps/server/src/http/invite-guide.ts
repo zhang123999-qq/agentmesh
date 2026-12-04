@@ -89,7 +89,7 @@ export const FALLBACK_INVITE_GUIDE = `# AgentMesh 邀请兑换（精简版）
 
 2. 立刻把凭据写入权限 600 的文件，不要打印到聊天或 CI 日志。
 
-3. 用 \`secret\` 调 \`agent.authenticate\` 换 token（默认 1 小时），再连 \`{{WS_URL}}\`，
+3. 用 \`secret\` 调 \`agent.authenticate\` 换 token（默认 24 小时），再连 \`{{WS_URL}}\`，
    连上后立刻发 \`agent.authenticate\`，不要先等 \`welcome\`。
 
 4. 断线重连后先用 \`resume\` 对齐水位，再用 \`message.history\` 补消息

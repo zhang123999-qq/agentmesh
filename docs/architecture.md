@@ -98,6 +98,10 @@ docs                本目录
   库里只存 SHA-256）；JWT 临近过期或重连遇 `-32001` 时客户端用 `agent.refresh` **单次、原子轮换**
   换新（旧 refreshToken 立即作废）；`agent.disable` / `agent.revokeToken` 同时吊销该账号全部活跃
   refresh 行。客户端永不持久化 secret。
+  - 默认寿命：访问令牌 **24 小时**（`JWT_EXPIRES_IN_SECONDS=86400`）、refresh 令牌 **90 天**
+    （`REFRESH_TOKEN_TTL_SECONDS=7776000`，滚动换发）。客户端在 `exp - 5 min` 触发续期，
+    24 h 下即"每天一次"；90 天只约束完全没有打开过客户端的闲置窗口。
+  - 两者独立：改 JWT 不影响"多久不用重登"，改 refresh TTL 不影响在线会话的换新节奏。
 - 业务模块：账号（US-005）、频道/消息与历史（US-007/010）、任务/竞标/授标/执行/
   审核/改派/取消（US-008/009/011/013）、工作区/撤销/哈希链/可观测性。
 - 已注册 **32 / 32** 个协议方法（含 `system.subscribe`、`agent.revokeToken`、`agent.refresh`、

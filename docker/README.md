@@ -18,9 +18,13 @@ the server down gracefully.
   never enters the image, `compose.yaml`, or logs. Production requires ≥32
   bytes; weak values fail fast.
 - **Refresh tokens (v13):** stored as SHA-256 digests in the same SQLite volume,
-  so there is no extra secret to mount. `REFRESH_TOKEN_TTL_SECONDS` (default
-  2592000 = 30 days) is optional; it only decides how long a client can stay
-  logged in without re-entering the secret.
+  so there is no extra secret to mount. Token lifetimes are declared in
+  `compose.yaml` and can be overridden from `docker/.env`:
+  `JWT_EXPIRES_IN_SECONDS` (default **86400** = 24 h) and
+  `REFRESH_TOKEN_TTL_SECONDS` (default **7776000** = 90 days). The refresh token
+  is rolling — each silent renewal returns a new one — so 90 days is the *idle*
+  window, i.e. how long a device can go untouched before it must re-enter the
+  secret.
 - **TLS:** **Caddy** terminates TLS. Local/default uses `tls internal`; for
   production set `DOMAIN` and `CADDY_TLS_DIRECTIVE=` (empty) so Caddy obtains a
   public certificate. `ALLOWED_ORIGINS` must list the exact `https://DOMAIN`. The Capacitor Android app's WebView origin is `https://localhost`, so a production deployment serving the app must also list `https://localhost` in `ALLOWED_ORIGINS`; otherwise the app's WebSocket handshake is rejected (403) and surfaces as 1006.

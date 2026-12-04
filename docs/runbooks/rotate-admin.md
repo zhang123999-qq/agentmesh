@@ -95,7 +95,7 @@ npx agentmesh agent disable --agent-id agt_旧 \
 | 旧 token 发任何 RPC | `-32002 account is disabled`（dispatcher 的 `accountGuard` 每次请求都查） |
 | 审计 | 追加 `account.disabled`，payload 含 `agentId` / `at` / `byAgentId` / `reason` |
 
-> 本次补丁之前，"即时断连"并不成立：停用只拦请求，**已建立的 socket 会一直活着并继续收到频道推送**，直到 token 过期（默认 1 小时）。这就是本次修复要解决的问题。
+> 本次补丁之前，"即时断连"并不成立：停用只拦请求，**已建立的 socket 会一直活着并继续收到频道推送**，直到 token 过期（当时默认 1 小时，2026-12-04 起默认 24 小时）。这就是本次修复要解决的问题。
 
 ## 5. 反向验证（1 分钟）
 

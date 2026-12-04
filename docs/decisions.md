@@ -1760,8 +1760,10 @@ Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.un
    不区分原因，避免探测。
 4. **联锁吊销**：`agent.disable` 与 `agent.revokeToken` 成功路径都吊销该账号全部活跃行——
    否则"停用/撤销"会被一次刷新悄悄绕过。
-5. **有效期**：默认 30 天（`REFRESH_TOKEN_TTL_SECONDS`，上限 365 天），独立于
-   `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 1 小时）。
+5. **有效期**：默认 90 天（`REFRESH_TOKEN_TTL_SECONDS`，上限 365 天），独立于
+   `JWT_EXPIRES_IN_SECONDS`（访问令牌，默认 24 小时）。**2026-12-04 起由 30 天 / 1 小时上调**，
+   理由见下方「令牌默认寿命上调」。原先"加长 JWT 有效期（如 30 天）"这条否决项仍然有效：
+   24 小时是"一天一换"，不是"长期万能钥匙"，且刷新链始终可以在 `disable` / 密钥重置时一刀切断。
 6. **客户端存放**：`refreshToken` 与 JWT 同级放 `localStorage`，secret 依旧不落盘；
    `loadSession()` 在 JWT 过期但 refresh 可用时**保留会话**进入待续期态，只有 refresh 也废了
    才回登录页。
@@ -1784,7 +1786,7 @@ Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.un
 在后台换一把钥匙，而不是再发一张邀请码。取舍如下：
 
 1. **旧 JWT 必须真死，而不只是"没人再续"。** 只在服务端吊销 refresh 行，旧 JWT 还能用满一个 TTL
-   （生产 1 小时），"手机丢了"就等于还给对方一小时。故引入 per-account 水位线
+   （当时生产 1 小时，2026-12-04 起为 24 小时），"手机丢了"就等于还给对方一小时。故引入 per-account 水位线
    `accounts.token_valid_after`，`verify` 里判 `iat < watermark`，HTTP 与 WS 共用同一条判定。
 2. **水位线用"秒"，判定用严格小于。** 自助重置要在**同一条 RPC 回复**里给自己补发新 token，而 JWT
    `iat` 只有秒级精度；用 `<=` 会把刚补发的 token 一起判死。代价：与轮换**同一秒**签发的旧 token
@@ -1797,3 +1799,27 @@ Android 壳（Capacitor 9）与托管部署；`trailingSlash: true`、`images.un
    `target.role === 'admin'` 检查，杜绝越权换掉平台管理员的密钥。
 5. **一次性回显。** 新 secret 只在 RPC 回复里出现一次，服务端只存 SHA-256（与 `agent.register`
    同口径）；`account.secret_reset` 事件只记 `agentId` / `at` / `byAgentId`，绝不记明文。
+
+## 令牌默认寿命上调（24 小时 JWT / 90 天 refresh）— 2026-12-04
+
+把 `DEFAULT_JWT_EXPIRES_IN_SECONDS` 从 3600 提到 **86400**、`DEFAULT_REFRESH_TOKEN_TTL_SECONDS`
+从 30 天提到 **7776000（90 天）**，并把两个变量显式写进 `compose.yaml` 与 `docker/.env.example`。
+
+1. **1 小时 JWT 的代价是"每小时一次不必要的换新"。** 换新本身是对的操作，但频率越高，越容易撞上
+   电话切后台、链路抖动、服务端滚动重启这些窗口，从而把"应该无感"变成"偶尔要重登"。24 小时让
+   常驻客户端的续期降到**每天一次**，仍远短于任何合理的密钥轮换周期。
+2. **90 天是"闲置窗口"，不是"总寿命"。** refresh 是滚动的：每次 `agent.refresh` 都换发新的，
+   一直在用的设备永远不到期；90 天只决定"多久没打开就得重新输入 secret"。选三个月而不是一年，
+   是因为它同时是"设备丢了、但没人去后台停用"时的自然失效上界。
+3. **上限不动。** JWT 仍封顶 30 天、refresh 仍封顶 365 天，`parseJwtExpiresIn` / `parseRefreshTokenTtl`
+   的区间校验与错误信息保持原样——这次只改默认值，不改允许范围，避免"默认值合法但配置写错却悄悄放过"。
+4. **不违反既有否决项。** 「加长 JWT 有效期（如 30 天）」被否决的理由是"泄露即长期万能钥匙"，
+   24 小时不构成这一风险；且 `disable`、`agent.revokeToken`、`agent.resetSecret` 三条路径都能
+   在秒级切断整条链（v14 水位线即为此而生）。
+5. **客户端无需改动。** 续期触发点是 `exp - 5 min`（`REFRESH_LEAD_SECONDS`），与 TTL 大小无关；
+   86400 的 `exp` 秒值远在 `Number.MAX_SAFE_INTEGER` 之内，不存在溢出。已用既有 13 例 `session`
+   测试核对语义未变。
+
+被否决的替代：把 JWT 直接设成 30 天（回到原否决项，且吊销窗口太长）/ refresh 设 1 年（丢设备的
+自然失效上界过长，等于用时间换掉撤销能力）/ 只改环境变量模板而不改代码默认（自建部署会静默
+停留在 1 小时，正是本次要消除的漂移）。

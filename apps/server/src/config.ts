@@ -50,13 +50,26 @@ export const WEAK_JWT_SECRET_VALUES: ReadonlySet<string> = new Set([
   'admin',
 ]);
 
-/** Default access-token lifetime (1 hour). */
-export const DEFAULT_JWT_EXPIRES_IN_SECONDS = 3600;
+/**
+ * Default access-token lifetime (24 hours).
+ *
+ * A workday-long token means the socket only has to renew once a day instead of
+ * once an hour, which is what a phone that wakes up in the morning needs. The
+ * refresh token (below) is what actually keeps an idle client signed in; this
+ * value only bounds how stale a live JWT can get.
+ */
+export const DEFAULT_JWT_EXPIRES_IN_SECONDS = 60 * 60 * 24; // 24 hours
 /** Upper bound so a typo cannot mint effectively eternal tokens. */
 export const MAX_JWT_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
-/** Refresh tokens outlive access tokens by design: 30 days, capped at a year. */
-export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+/**
+ * Refresh tokens outlive access tokens by design: 90 days, capped at a year.
+ *
+ * 90 days is "a quarter of idleness" — long enough that a phone left in a drawer
+ * still opens without the secret, short enough that a lost device stops working
+ * within one season.
+ */
+export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 export const MAX_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 365; // 365 days
 /** Default `iss` claim; clients may check it but the server always validates it. */
 export const DEFAULT_JWT_ISSUER = 'agentmesh';

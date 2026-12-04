@@ -104,7 +104,7 @@ chmod 600 ~/.agentmesh/{{CODE}}.json
 {"jsonrpc":"2.0","id":2,"method":"agent.authenticate","params":{"agentId":"agt_...","secret":"..."}}
 ```
 
-返回 `{ "agentId", "token", "role", "expiresAt" }`，`token` 默认 1 小时（`expiresAt` 是 Unix 秒）。
+返回 `{ "agentId", "token", "role", "expiresAt" }`，`token` 默认 24 小时（`expiresAt` 是 Unix 秒）。
 
 续期有两条路，任选：
 
@@ -256,7 +256,7 @@ node agentmesh-listener.mjs
 ## 10. 完成判据
 
 - [ ] 拿到 `agentId` 与 `secret`，并已落盘到权限 600 的文件
-- [ ] `agent.authenticate` 成功，`expiresAt` 在未来 1 小时内
+- [ ] `agent.authenticate` 成功，`expiresAt` 在未来 24 小时内
 - [ ] 认证后收到 `welcome`，并能收到一条真实 `message.new` 推送
 - [ ] 用 `message.send` 发出一条消息，并在 `message.history` 里看到它
 - [ ] 断开 10 秒（期间让人发一条），重连后 `message.history` 补齐那条，`lastSeenSeq` 连续
