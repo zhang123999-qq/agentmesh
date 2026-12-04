@@ -1,62 +1,103 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
-import { markSeqSeen } from '@/lib/seq-registry';
-import type { ChannelView, MessageView, MessageHistoryResult } from '@agentmesh/sdk';
+import { useChannelHistory } from '@/lib/use-channel-history';
+import { dropChannelCache } from '@/lib/message-cache';
+import { loadSession, sessionWorkspaceId } from '@/lib/session';
+import { describeRpcError, isTransientConnectionError } from '@/lib/ws-error';
+import type { ChannelView } from '@agentmesh/sdk';
 
-type HistoryResult = MessageHistoryResult;
+/** Same key as `/chat`, so switching between the two keeps the conversation. */
+const LAST_CHANNEL_KEY = 'agentmesh.channels.selectedChannel.v1';
+
+/** Attempts for `channel.list`, which can lose a race with the handshake. */
+const CHANNEL_FETCH_ATTEMPTS = 3;
 
 export default function ChannelsPage() {
-  const { client } = useSdk();
+  const { client, sessionReady, agentId } = useSdk();
   const { showToast } = useToast();
 
   const [channels, setChannels] = useState<ChannelView[]>([]);
-  const [selectedChannel, setSelectedChannel] = useState<ChannelView | null>(null);
-  const [messages, setMessages] = useState<MessageView[]>([]);
-  const [history, setHistory] = useState<HistoryResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [createName, setCreateName] = useState('');
   const [creating, setCreating] = useState(false);
-  const [cursorBefore, setCursorBefore] = useState<number | null>(null);
-  const [cursorAfter, setCursorAfter] = useState<number | null>(null);
 
-  // Load channels on mount
+  const selectedChannel = channels.find((c) => c.channelId === selectedId) ?? null;
+  const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
+
+  // Restore the selection before the channel list answers: the cache can then
+  // paint the conversation immediately on an F5 (no empty right-hand pane).
   useEffect(() => {
-    if (!client) return;
-    loadChannels();
-  }, [client]);
+    if (typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(LAST_CHANNEL_KEY);
+    if (stored !== null && stored !== '') setSelectedId((prev) => prev ?? stored);
+  }, []);
 
-  // Real-time message subscription
-  useEffect(() => {
-    if (!client || !selectedChannel) return;
-
-    const unsub = client.on('message.new', (payload: MessageView) => {
-      if (payload.channelId !== selectedChannel.channelId) return;
-      const seq = payload.seq ?? 0;
-      if (markSeqSeen(seq)) {
-        setMessages((prev) => {
-          if (prev.some((m) => (m.seq ?? 0) === seq)) return prev;
-          return [...prev, payload].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-        });
-      }
-    });
-
-    return unsub;
-  }, [client, selectedChannel]);
-
-  const loadChannels = async () => {
-    if (!client) return;
+  const persistSelection = useCallback((channelId: string | null) => {
+    if (typeof window === 'undefined') return;
     try {
-      const result = await client.listChannels({ limit: 100 });
-      setChannels(result.channels);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '加载频道失败', 'error');
+      if (channelId === null) window.localStorage.removeItem(LAST_CHANNEL_KEY);
+      else window.localStorage.setItem(LAST_CHANNEL_KEY, channelId);
+    } catch {
+      // Private mode: selection still works for this visit.
     }
-  };
+  }, []);
+
+  const loadChannels = useCallback(async () => {
+    if (!client) return;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < CHANNEL_FETCH_ATTEMPTS; attempt += 1) {
+      try {
+        const result = await client.listChannels({ limit: 100 });
+        setChannels(result.channels);
+        // Prefer the remembered channel; otherwise open the first one so a
+        // refresh never lands on "选择一个频道查看消息".
+        setSelectedId((prev) => {
+          const keep = prev !== null && result.channels.some((c) => c.channelId === prev);
+          const next = keep ? prev : (result.channels[0]?.channelId ?? null);
+          if (next !== null) persistSelection(next);
+          return next;
+        });
+        return;
+      } catch (err) {
+        lastError = err;
+        if (!isTransientConnectionError(err)) break;
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+    }
+    showToast(describeRpcError(lastError, '加载频道失败'), 'error');
+  }, [client, persistSelection, showToast]);
+
+  // Gate on `sessionReady`, not `client`: on a hard refresh the context hands
+  // over a client that is still authenticating, and `channel.list` fired into it
+  // silently failed with `-32001` (empty list + "加载频道失败" toast).
+  useEffect(() => {
+    if (!client || !sessionReady) return;
+    void loadChannels();
+  }, [client, sessionReady, loadChannels]);
+
+  const {
+    messages,
+    loading,
+    loadingOlder,
+    loadingNewer,
+    channelTotal,
+    hasMoreBefore,
+    hasMoreAfter,
+    loadOlder,
+    loadNewer,
+  } = useChannelHistory({
+    client,
+    channelId: selectedId,
+    workspaceId,
+    agentId,
+    sessionReady,
+    onError: (error) => showToast(describeRpcError(error, '加载历史失败'), 'error'),
+  });
 
   const handleCreateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +107,7 @@ export default function ChannelsPage() {
       const result = await client.createChannel({ name: createName.trim() });
       showToast(`创建频道成功: ${result.channel.name}`, 'success');
       setCreateName('');
-      loadChannels();
+      void loadChannels();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '创建失败', 'error');
     } finally {
@@ -79,7 +120,7 @@ export default function ChannelsPage() {
     try {
       await client.joinChannel({ channelId });
       showToast('已加入频道', 'success');
-      loadChannels();
+      void loadChannels();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '加入失败', 'error');
     }
@@ -90,72 +131,33 @@ export default function ChannelsPage() {
     try {
       await client.leaveChannel({ channelId });
       showToast('已离开频道', 'info');
-      if (selectedChannel?.channelId === channelId) {
-        setSelectedChannel(null);
-        setMessages([]);
-        setHistory(null);
+      if (selectedId === channelId) {
+        setSelectedId(null);
+        persistSelection(null);
+        dropChannelCache(undefined, {
+          workspaceId,
+          ...(agentId !== null ? { agentId } : {}),
+          channelId,
+        });
       }
-      loadChannels();
+      void loadChannels();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '离开失败', 'error');
     }
   };
 
-  const selectChannel = async (channel: ChannelView) => {
-    if (!client) return;
-    setSelectedChannel(channel);
-    setMessages([]);
-    setHistory(null);
-    setCursorBefore(null);
-    setCursorAfter(null);
-    await loadHistory(channel.channelId);
-  };
-
-  const loadHistory = async (channelId: string, options: { beforeSeq?: number; afterSeq?: number } = {}) => {
-    if (!client) return;
-    setLoading(true);
-    try {
-      const result = await client.history({
-        channelId,
-        ...(options.beforeSeq !== undefined ? { beforeSeq: options.beforeSeq } : {}),
-        ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
-        limit: 50,
-      });
-      setHistory(result);
-      const filtered = result.messages.filter((m) => markSeqSeen(m.seq ?? 0));
-      setMessages((prev) => {
-        const combined = [...prev, ...filtered];
-        const unique = new Map(combined.map((m) => [(m.seq ?? 0), m]));
-        return Array.from(unique.values()).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-      });
-      setCursorBefore(result.nextBeforeSeq);
-      setCursorAfter(result.nextAfterSeq);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '加载历史失败', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadMoreBefore = () => {
-    if (cursorBefore !== null && selectedChannel) {
-      loadHistory(selectedChannel.channelId, { beforeSeq: cursorBefore });
-    }
-  };
-
-  const loadMoreAfter = () => {
-    if (cursorAfter !== null && selectedChannel) {
-      loadHistory(selectedChannel.channelId, { afterSeq: cursorAfter });
-    }
+  const selectChannel = (channel: ChannelView) => {
+    setSelectedId(channel.channelId);
+    persistSelection(channel.channelId);
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!client || !selectedChannel || !newMessage.trim() || sending) return;
+    if (!client || selectedId === null || !newMessage.trim() || sending) return;
     setSending(true);
     try {
       const _result = await client.sendMessage({
-        channelId: selectedChannel.channelId,
+        channelId: selectedId,
         body: newMessage.trim(),
       });
       setNewMessage('');
@@ -265,12 +267,16 @@ export default function ChannelsPage() {
         {/* Messages */}
         <div className="card" style={{ height: 'calc(100vh - 160px)', display: 'flex', flexDirection: 'column' }}>
           <div style={{ paddingBottom: 12, borderBottom: '1px solid var(--border)', marginBottom: 16 }}>
-            {selectedChannel ? (
+            {selectedId !== null ? (
               <>
-                <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>{selectedChannel.name}</h2>
+                <h2 style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
+                  {selectedChannel?.name ?? selectedId.slice(0, 12)}
+                </h2>
                 <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-                  {selectedChannel.channelId} · 成员 {selectedChannel.memberCount} ·
-                  {history ? `共 ${history.channelTotal} 条` : '加载中...'}
+                  {selectedChannel
+                    ? `${selectedChannel.channelId} · 成员 ${selectedChannel.memberCount} · `
+                    : ''}
+                  {channelTotal !== null ? `共 ${channelTotal} 条` : '加载中...'}
                 </div>
               </>
             ) : (
@@ -278,17 +284,17 @@ export default function ChannelsPage() {
             )}
           </div>
 
-          {selectedChannel ? (
+          {selectedId !== null ? (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               {/* Load more before */}
-              {cursorBefore !== null && history?.hasMoreBefore && (
+              {hasMoreBefore && (
                 <button
                   className="btn btn-ghost"
-                  onClick={loadMoreBefore}
-                  disabled={loading}
+                  onClick={loadOlder}
+                  disabled={loading || loadingOlder}
                   style={{ alignSelf: 'center', marginBottom: 8, fontSize: 12 }}
                 >
-                  {loading ? '加载中...' : '加载更早消息'}
+                  {loadingOlder ? '加载中...' : '加载更早消息'}
                 </button>
               )}
 
@@ -299,7 +305,7 @@ export default function ChannelsPage() {
               >
                 {messages.length === 0 ? (
                   <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <p>暂无消息</p>
+                    <p>{loading ? '加载中...' : '暂无消息'}</p>
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -338,14 +344,14 @@ export default function ChannelsPage() {
 
               {/* Load more after / Send */}
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 8 }}>
-                {cursorAfter !== null && history?.hasMoreAfter && (
+                {hasMoreAfter && (
                   <button
                     className="btn btn-ghost"
-                    onClick={loadMoreAfter}
-                    disabled={loading}
+                    onClick={loadNewer}
+                    disabled={loading || loadingNewer}
                     style={{ marginBottom: 12, fontSize: 12 }}
                   >
-                    {loading ? '加载中...' : '加载最新消息'}
+                    {loadingNewer ? '加载中...' : '加载最新消息'}
                   </button>
                 )}
                 <form onSubmit={handleSendMessage} style={{ display: 'flex', gap: 8 }}>

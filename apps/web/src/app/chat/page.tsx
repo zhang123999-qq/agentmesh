@@ -13,13 +13,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
-import { markSeqSeen } from '@/lib/seq-registry';
+import { useChannelHistory } from '@/lib/use-channel-history';
 import { isNativeShell } from '@/lib/native';
 import { BAKED_AGENT_ID, BAKED_SECRET, hasBakedLogin } from '@/lib/baked-login';
 import { resolveWsUrl } from '@/lib/ws-url';
-import { saveSession, sessionFromAuth } from '@/lib/session';
+import { loadSession, saveSession, sessionFromAuth, sessionWorkspaceId } from '@/lib/session';
 import { describeRpcError, isTransientConnectionError } from '@/lib/ws-error';
-import type { AccountView, ChannelView, MessageView } from '@agentmesh/sdk';
+import type { AccountView, ChannelView } from '@agentmesh/sdk';
 
 const LAST_CHANNEL_KEY = 'agentmesh.chatChannel.v1';
 
@@ -34,10 +34,8 @@ export default function ChatPage() {
 
   const [channels, setChannels] = useState<ChannelView[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<MessageView[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [agents, setAgents] = useState<AccountView[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [agentFilter, setAgentFilter] = useState('');
@@ -46,7 +44,22 @@ export default function ChatPage() {
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  /** Auto-scroll only while the reader is already at the bottom. */
+  const stickToBottom = useRef(true);
+  /** Scroll offset to restore after older messages are prepended. */
+  const olderAnchor = useRef<number | null>(null);
   const activeChannel = channels.find((c) => c.channelId === activeId) ?? null;
+
+  // Restore the last channel *before* `channel.list` answers, so a refresh
+  // starts hydrating that channel's cache immediately instead of flashing the
+  // "pick a channel" empty state.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(LAST_CHANNEL_KEY);
+    if (stored !== null && stored !== '') setActiveId((prev) => prev ?? stored);
+  }, []);
+
+  const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
 
   const nameOf = useMemo(() => {
     const map = new Map<string, string>();
@@ -108,7 +121,15 @@ export default function ChatPage() {
           const stored = typeof window === 'undefined' ? null : window.localStorage.getItem(LAST_CHANNEL_KEY);
           const preferred =
             channelResult.channels.find((c) => c.channelId === stored) ?? channelResult.channels[0];
-          if (preferred) setActiveId(preferred.channelId);
+          // Keep whatever the user (or the restored value) already selected, as
+          // long as it still exists — a background re-list must not yank them
+          // back to another channel.
+          setActiveId((prev) => {
+            const keep = prev !== null && channelResult.channels.some((c) => c.channelId === prev);
+            const next = keep ? prev : (preferred?.channelId ?? null);
+            if (next !== null) window.localStorage.setItem(LAST_CHANNEL_KEY, next);
+            return next;
+          });
           try {
             const accountResult = await client.listAccounts({ limit: 200 });
             if (!cancelled) {
@@ -136,74 +157,71 @@ export default function ChatPage() {
 
   // History + live messages for the selected channel.
   //
-  // Gated on `sessionReady` for the same reason as the channel list: after a
-  // silent rotation the context hands the page a *new* socket that is still
-  // connecting, and a `message.history` fired into it throws
-  // 「Client is not connected」, leaving the channel looking empty until the user
-  // switches away and back. The retry covers a reconnect that lands mid-call.
+  // The store hydrates the cached page synchronously (refresh paints the
+  // conversation immediately), then pulls `message.history` only once
+  // `sessionReady` — i.e. after the handshake bound the identity. The hook is
+  // rebuilt when `sessionReady` flips, so every reconnect re-pulls history
+  // instead of relying on the process-wide seq registry (which survives a
+  // rotation and used to filter the whole replay away).
+  const {
+    messages,
+    loading,
+    loadingOlder,
+    hasMoreBefore,
+    loadOlder,
+  } = useChannelHistory({
+    client,
+    channelId: activeId,
+    workspaceId,
+    agentId,
+    sessionReady,
+    onError: (error) => showToast(describeRpcError(error, '加载历史失败'), 'error'),
+  });
+
+  // Remember the selection so the next refresh/reconnect reopens it.
   useEffect(() => {
-    if (!client || activeId === null || !sessionReady) return;
-    let cancelled = false;
-    setMessages([]);
-    setLoading(true);
+    if (activeId === null || typeof window === 'undefined') return;
+    window.localStorage.setItem(LAST_CHANNEL_KEY, activeId);
+  }, [activeId]);
 
-    const unsub = client.on('message.new', (payload: MessageView) => {
-      if (payload.channelId !== activeId) return;
-      const seq = payload.seq ?? 0;
-      if (!markSeqSeen(seq)) return;
-      setMessages((prev) => {
-        if (prev.some((m) => (m.seq ?? 0) === seq)) return prev;
-        return [...prev, payload].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-      });
-    });
-
-    void (async () => {
-      let lastError: unknown = null;
-      for (let attempt = 0; attempt < CHANNEL_FETCH_ATTEMPTS; attempt += 1) {
-        try {
-          const result = await client.history({ channelId: activeId, limit: 50 });
-          if (cancelled) return;
-          // History is authoritative for the channel: render every row and merely
-          // *record* its seq, so a duplicate live push is dropped later.
-          //
-          // It must not be filtered through `markSeqSeen` the way a push is: that
-          // filter is process-wide and survives a reconnect, so after a silent
-          // session rotation every replayed row looked "already seen" and the
-          // channel rendered as empty.
-          const fresh = result.messages;
-          for (const message of fresh) markSeqSeen(message.seq ?? 0);
-          setMessages((prev) => {
-            const merged = new Map([...prev, ...fresh].map((m) => [m.seq ?? 0, m]));
-            return Array.from(merged.values()).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-          });
-          window.localStorage.setItem(LAST_CHANNEL_KEY, activeId);
-          if (!cancelled) setLoading(false);
-          return;
-        } catch (err) {
-          lastError = err;
-          if (cancelled || !isTransientConnectionError(err)) break;
-          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-        }
-      }
-      if (!cancelled) {
-        setLoading(false);
-        showToast(describeRpcError(lastError, '加载历史失败'), 'error');
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, [client, activeId, sessionReady, showToast]);
-
-  // Keep the last message in view.
+  // Keep the last message in view — but never yank the reader down while they
+  // are scrolling back through older pages. Prepending a page restores the
+  // previous distance from the bottom instead.
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const anchor = olderAnchor.current;
+    if (anchor !== null) {
+      el.scrollTop = el.scrollHeight - anchor;
+      olderAnchor.current = null;
+      return;
+    }
+    if (stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  const onListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // Scrolling up to the top pulls the previous page (the button above stays
+    // as the keyboard/assistive fallback).
+    if (el.scrollTop < 48 && hasMoreBefore && !loadingOlder) {
+      olderAnchor.current = el.scrollHeight - el.scrollTop;
+      loadOlder();
+    }
+  };
+
   // ---- actions -----------------------------------------------------------
+
+  const selectChannel = (channelId: string) => {
+    stickToBottom.current = true;
+    setActiveId(channelId);
+    try {
+      window.localStorage.setItem(LAST_CHANNEL_KEY, channelId);
+    } catch {
+      // Private mode: the selection still works for this visit.
+    }
+  };
 
   const send = useCallback(async () => {
     const body = draft.trim();
@@ -300,7 +318,7 @@ export default function ChatPage() {
               type="button"
               key={channel.channelId}
               className={`chat-chip ${channel.channelId === activeId ? 'chat-chip-active' : ''}`}
-              onClick={() => setActiveId(channel.channelId)}
+              onClick={() => selectChannel(channel.channelId)}
             >
               {channel.name}
             </button>
@@ -308,7 +326,20 @@ export default function ChatPage() {
         )}
       </div>
 
-      <div className="chat-messages" ref={listRef}>
+      <div className="chat-messages" ref={listRef} onScroll={onListScroll}>
+        {hasMoreBefore && messages.length > 0 && (
+          <div style={{ textAlign: 'center', padding: '4px 0 8px' }}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: 12, padding: '4px 10px' }}
+              onClick={loadOlder}
+              disabled={loadingOlder}
+            >
+              {loadingOlder ? '加载中…' : '加载更早消息'}
+            </button>
+          </div>
+        )}
         {loading && messages.length === 0 ? (
           <p style={{ color: 'var(--fg-muted)', textAlign: 'center', padding: 24 }}>加载中…</p>
         ) : messages.length === 0 ? (

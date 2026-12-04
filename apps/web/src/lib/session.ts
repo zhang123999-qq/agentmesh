@@ -28,6 +28,12 @@ export interface StoredSession {
   readonly token: string;
   readonly agentId: string;
   readonly role: string;
+  /**
+   * Workspace the JWT belongs to (v14). Used to namespace the local message
+   * cache, so two workspaces never share a channel's cached lines. Absent on
+   * older sessions; callers fall back to {@link DEFAULT_WORKSPACE_ID}.
+   */
+  readonly workspaceId?: string;
   /** v13: long-lived rotation credential. Absent on pre-v13 stored sessions. */
   readonly refreshToken?: string;
   /** Epoch seconds. Absent when `refreshToken` is absent. */
@@ -41,6 +47,9 @@ export interface TokenClaims {
 }
 
 export const SESSION_STORAGE_KEY = 'agentmesh.session.v1';
+
+/** Workspace assumed when a server does not echo one (single-tenant deploys). */
+export const DEFAULT_WORKSPACE_ID = 'default';
 
 /** Refresh this long before the JWT actually expires (5 minutes). */
 export const REFRESH_LEAD_SECONDS = 300;
@@ -145,6 +154,9 @@ export function loadSession(storage: SessionStorage | undefined = defaultStorage
     token: candidate.token,
     agentId: candidate.agentId,
     role: candidate.role,
+    ...(typeof candidate.workspaceId === 'string' && candidate.workspaceId.length > 0
+      ? { workspaceId: candidate.workspaceId }
+      : {}),
     ...(typeof candidate.refreshToken === 'string' && candidate.refreshToken.length > 0
       ? { refreshToken: candidate.refreshToken }
       : {}),
@@ -169,6 +181,7 @@ export interface AuthLike {
   readonly token?: string;
   readonly agentId: string;
   readonly role: string;
+  readonly workspaceId?: string;
   readonly refreshToken?: string;
   readonly refreshExpiresAt?: number;
 }
@@ -184,6 +197,9 @@ export function sessionFromAuth(result: AuthLike): StoredSession | null {
     token: result.token,
     agentId: result.agentId,
     role: result.role,
+    ...(result.workspaceId !== undefined && result.workspaceId.length > 0
+      ? { workspaceId: result.workspaceId }
+      : {}),
     ...(result.refreshToken !== undefined && result.refreshToken.length > 0
       ? { refreshToken: result.refreshToken }
       : {}),
@@ -212,6 +228,11 @@ export function clearSession(storage: SessionStorage | undefined = defaultStorag
   } catch {
     // Already gone / unavailable: nothing to do.
   }
+}
+
+/** Workspace id for cache namespacing; `'default'` when the session has none. */
+export function sessionWorkspaceId(session: StoredSession | null): string {
+  return session?.workspaceId ?? DEFAULT_WORKSPACE_ID;
 }
 
 /** True when the error is an auth failure (-32001 invalid/revoked token). */

@@ -16,6 +16,7 @@ import {
   type SessionFailure,
 } from './session';
 import { defaultWsUrl, loadWsUrlOverride, saveWsUrlOverride, clearWsUrlOverride } from './ws-url';
+import { clearMessageCaches } from './message-cache';
 
 /** How often an open console proves liveness with an app-level `ping`. */
 const PING_INTERVAL_MS = 25_000;
@@ -99,6 +100,9 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
    */
   const failSession = useCallback((reason: SessionFailure) => {
     clearSession();
+    // A dead session means a different account may log in next: never let the
+    // previous conversation resurface from the local cache.
+    clearMessageCaches();
     setIsAdmin(false);
     setAgentId(null);
     setSessionFailure((prev) => prev ?? reason);
@@ -176,6 +180,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
           token: result.token,
           agentId: result.agentId,
           role: result.role,
+          ...(result.workspaceId !== undefined ? { workspaceId: result.workspaceId } : {}),
           refreshToken: result.refreshToken,
           refreshExpiresAt: result.refreshExpiresAt,
         });
@@ -390,6 +395,7 @@ export function SdkProvider({ children, initialUrl, initialToken }: SdkProviderP
 
   const disconnect = () => {
     clearSession();
+    clearMessageCaches();
     clientRef.current?.close();
     setStatus('closed');
     setIsAdmin(false);

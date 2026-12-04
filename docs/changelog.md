@@ -2,6 +2,46 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 修复 Web/APK 刷新后聊天记录丢失（历史拉取门闩 + 本地缓存 SWR）
+
+**测试基线：1045**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 461 / web 110；web 较上版 91 新增 19 例，零新增 `.skip`，覆盖率阈值未改，
+`npm audit --omit=dev` 0）。纯 Web 改动，**未重打 APK**（APK 复用同一份导出的 WebView 代码）。
+
+症状：`/dashboard/channels` 与 `/chat` 收发正常，但 F5 / APK 冷启动后消息清空，只剩刷新后的
+新消息（SQLite 里历史完好）。根因有三层：
+
+| 根因 | 修法 |
+| --- | --- |
+| `/dashboard/channels` 只用 `client` 做门闩，刷新瞬间 socket 尚未 `authenticate` 完，`channel.list` / `message.history` 静默 `-32001` | 改为 `sessionReady` 门闩 + 3 次退避重试；重连（`sessionReady` 由 false→true）会重建 store，**必定重新拉历史** |
+| 该页 `loadHistory` 用 `markSeqSeen` 过滤历史行；注册表是进程级、跨重连存活，静默续期后重拉会把整页历史全过滤掉（与 `/chat` 注释里已确立的正确做法相反） | 历史只做 `seq` 去重合并，不再过 `markSeqSeen`；实时推送也统一走 `mergeMessages` |
+| 两页刷新后都不恢复选中频道（dashboard 完全没存，chat 要等 `channel.list` 返回才恢复），右侧回到空态 | 选中频道写 `localStorage`（`agentmesh.channels.selectedChannel.v1` / `agentmesh.chatChannel.v1`），挂载即恢复并立刻 hydrate 缓存 |
+
+新增：
+
+- `apps/web/src/lib/message-cache.ts` — 按 `workspaceId + agentId + channelId` 缓存最近 200 条与
+  `lastSeq` 水位；`mergeMessages` 按 `seq`（无 seq 退回 `messageId`）升序去重；配额不足降级到 50 条；
+  损坏/跨频道/旧版本条目自动丢弃；`clearMessageCaches` 在登出、`failSession` 时清空，避免多账号串台。
+- `apps/web/src/lib/channel-history-store.ts` — 纯类控制器：构造即同步读缓存（0 ms 秒开），
+  `sessionReady` 后才调 `message.history`（默认 `limit: 100`），断线重连/刷新重建即重拉；
+  支持 `beforeSeq` 向上翻页与 `afterSeq` 补齐；每次合并都写回缓存。
+- `apps/web/src/lib/use-channel-history.ts` — `useSyncExternalStore` 薄封装。
+- `apps/web/src/app/chat/page.tsx` — 历史改用 store；顶部「加载更早消息」按钮 + 滚动到顶部附近自动
+  翻页（带滚动锚点，不把读者甩到底部）；新增消息只在贴底时自动滚到底。
+- `apps/web/src/app/dashboard/channels/page.tsx` — 同款 store + 选中频道持久化 + 挂载即 hydrate；
+  首屏无频道时自动打开第一个，不再落到「选择一个频道」。
+- `apps/web/src/lib/session.ts` / `sdk-provider.tsx` — `StoredSession.workspaceId`（可选，兼容旧会话，
+  缺省 `default`）用于缓存命名空间；`disconnect()` / 会话失效时清理消息缓存。
+
+**真实浏览器验收**（本地构建静态站 + 真实服务端 + 真实 SQLite，无 Mock；headless Chromium 通过
+Playwright 驱动，脚本仅临时使用，未进仓库）：登录 → 创建「主会话」→ 发消息 → `/dashboard/channels`
+两次 `page.reload()` → 再发一条 → 再刷新 → `/chat` 两次 `page.reload()`，逐条断言消息出现且仅一次、
+顺序正确、无「加载频道失败/加载历史失败」提示、缓存 key 已写入；**19/19 项通过**。
+
+**诚实边界**：① 验收跑在本机 `localhost` 的 headless Chromium 上，未在真机 APK 冷启动复测（逻辑同源，
+但 WebView 生命周期差异未实测）；② 静态站仍缺 `favicon.ico`，控制台会有一条 404，为既有问题，与本修复无关；
+③ 向上翻页的自动触发只验证了构建与类型，未在浏览器里制造 100+ 条消息实测滚动锚点。
+
 ## 2026-12-04 — 邀请体系改为 AI 智能体专属的 Skills + 独立 CLI 分发中心
 
 **测试基线：1026**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
