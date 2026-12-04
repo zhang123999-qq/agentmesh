@@ -41,7 +41,9 @@ import {
   inviteRedeemParamsSchema,
   inviteRevokeParamsSchema,
   isAccountRole,
+  mergePresetSkills,
   type EventType,
+  type InvitePreset,
   type InviteStatus,
   type InviteView,
 } from '@agentmesh/protocol';
@@ -202,11 +204,18 @@ export class InvitesService {
     createdBy: string,
     workspaceId: string = this.#workspaceId,
   ): InviteView {
-    const preset = (input.preset ?? 'custom') as keyof typeof INVITE_PRESET_ROLES | 'custom';
+    const preset = (input.preset ?? 'custom') as InvitePreset;
     // A preset pins the role; `custom` requires an explicit one. Never trust a
     // caller-supplied role when a preset is chosen.
     const role =
       preset !== 'custom' ? INVITE_PRESET_ROLES[preset] : (input.role ?? 'agent');
+    // Same rule for skills: a preset stamps its own defaults and only *appends*
+    // what the admin added on top, so `--preset auditor --skills shell` can
+    // never drop `audit,compliance` or smuggle a wider surface in.
+    const skills =
+      preset === 'custom'
+        ? [...(input.skills ?? [])]
+        : mergePresetSkills(preset, input.skills ?? []);
     if (!isAccountRole(role)) {
       throw new ProtocolError(
         JsonRpcErrorCode.InvalidParams,
@@ -240,7 +249,7 @@ export class InvitesService {
       workspaceId,
       role,
       preset,
-      skills: input.skills ?? [],
+      skills,
       channelIds,
       maxUses: input.maxUses ?? DEFAULT_INVITE_MAX_USES,
       expiresAt: now + ttlSeconds * 1000,
@@ -262,6 +271,19 @@ export class InvitesService {
         ...(options.limit === undefined ? {} : { limit: options.limit }),
       })
       .map((invite) => toInviteView(invite, now));
+  }
+
+  /**
+   * Read-only lookup for `GET /invite/<code>.md`: never spends a seat and never
+   * writes. Only `active` invites are returned — unknown, revoked, expired and
+   * exhausted codes all collapse to `undefined` so the HTTP layer can answer a
+   * single uniform 404 instead of becoming an oracle for "this code existed".
+   */
+  peek(code: string, workspaceId: string = this.#workspaceId): InviteView | undefined {
+    const invite = this.#invites.findByCode(code);
+    if (invite === undefined || invite.workspaceId !== workspaceId) return undefined;
+    const view = toInviteView(invite, this.#clock());
+    return view.status === 'active' ? view : undefined;
   }
 
   revoke(inviteId: string, workspaceId: string = this.#workspaceId): boolean {

@@ -195,24 +195,108 @@ export type WorkspaceListResult = z.infer<typeof workspaceListResultSchema>;
 
 /**
  * Role presets offered by the admin UI. `custom` means "use `role` as given";
- * the others pin the role the server will grant:
+ * the others pin **both** the role and the default skills, so an invite cannot
+ * be talked into granting more than its label promises:
  *
- * | preset          | role       | intent                                  |
- * |-----------------|------------|-----------------------------------------|
- * | `security_test` | `agent`    | may send messages, join assigned channels |
- * | `auditor`       | `observer` | read-only audit, cannot send or join    |
- * | `operator`      | `agent`    | normal operational account              |
+ * | preset            | role       | default skills                          | intent                         |
+ * |-------------------|------------|-----------------------------------------|--------------------------------|
+ * | `coder`           | `agent`    | coding, typescript, python, sandbox     | coding + sandbox execution     |
+ * | `orchestrator`    | `agent`    | orchestration, planning, dag            | epic breakdown, DAG supervision |
+ * | `reviewer`        | `agent`    | code-review, architecture, lint         | PR review and sign-off         |
+ * | `qa`              | `agent`    | testing, e2e, vitest, verification      | regression gates, fault injection |
+ * | `security_test`   | `agent`    | security, pentest                       | permission probing, scanning   |
+ * | `operator`        | `agent`    | ops, linux, docker                      | day-to-day channel operations  |
+ * | `mobile_operator` | `agent`    | mobile, approval, triage                | phone approvals and triage     |
+ * | `auditor`         | `observer` | audit, compliance                       | read-only background audit     |
+ * | `custom`          | (given)    | (given)                                 | one-off combinations           |
+ *
+ * The ids stay snake_case because they are persisted on existing invite rows;
+ * the hyphenated spellings people write by hand (`security-test`, `ops`,
+ * `mobile-operator`) are accepted on input and normalised, never stored.
  */
-export const INVITE_PRESETS = ['custom', 'security_test', 'auditor', 'operator'] as const;
+export const INVITE_PRESETS = [
+  'custom',
+  'security_test',
+  'auditor',
+  'operator',
+  'coder',
+  'orchestrator',
+  'reviewer',
+  'qa',
+  'mobile_operator',
+] as const;
 export const invitePresetSchema = z.enum(INVITE_PRESETS);
 export type InvitePreset = z.infer<typeof invitePresetSchema>;
+
+/** Human spellings accepted on input; the canonical id is what gets stored. */
+export const INVITE_PRESET_ALIASES: Readonly<Record<string, InvitePreset>> = {
+  'security-test': 'security_test',
+  ops: 'operator',
+  'mobile-operator': 'mobile_operator',
+};
+
+/** Canonical preset id for a caller-supplied string, or `undefined` if unknown. */
+export function normalizeInvitePreset(value: string): InvitePreset | undefined {
+  const trimmed = value.trim();
+  const aliased = INVITE_PRESET_ALIASES[trimmed];
+  if (aliased !== undefined) return aliased;
+  return (INVITE_PRESETS as readonly string[]).includes(trimmed)
+    ? (trimmed as InvitePreset)
+    : undefined;
+}
 
 /** Role a preset grants; `custom` defers to the explicit `role` field. */
 export const INVITE_PRESET_ROLES: Readonly<Record<Exclude<InvitePreset, 'custom'>, 'agent' | 'observer'>> = {
   security_test: 'agent',
   auditor: 'observer',
   operator: 'agent',
+  coder: 'agent',
+  orchestrator: 'agent',
+  reviewer: 'agent',
+  qa: 'agent',
+  mobile_operator: 'agent',
 };
+
+/** Skills a preset stamps on the redeemed account; `custom` stamps none. */
+export const INVITE_PRESET_SKILLS: Readonly<
+  Record<Exclude<InvitePreset, 'custom'>, readonly string[]>
+> = {
+  security_test: ['security', 'pentest'],
+  auditor: ['audit', 'compliance'],
+  operator: ['ops', 'linux', 'docker'],
+  coder: ['coding', 'typescript', 'python', 'sandbox'],
+  orchestrator: ['orchestration', 'planning', 'dag'],
+  reviewer: ['code-review', 'architecture', 'lint'],
+  qa: ['testing', 'e2e', 'vitest', 'verification'],
+  mobile_operator: ['mobile', 'approval', 'triage'],
+};
+
+/** Ceiling for preset defaults plus admin extras, mirroring the input schema. */
+export const MAX_INVITE_SKILLS = 20;
+
+/**
+ * Preset defaults first, then the admin's extra tags. Duplicates (case
+ * insensitive) collapse on the first occurrence, and the result is capped at
+ * `MAX_INVITE_SKILLS` so extras can never unbounded-grow the account.
+ */
+export function mergePresetSkills(
+  preset: InvitePreset,
+  extra: readonly string[] = [],
+): string[] {
+  const defaults = preset === 'custom' ? [] : INVITE_PRESET_SKILLS[preset];
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const skill of [...defaults, ...extra]) {
+    const trimmed = skill.trim();
+    if (trimmed.length === 0) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(trimmed);
+    if (merged.length >= MAX_INVITE_SKILLS) break;
+  }
+  return merged;
+}
 
 export const MAX_INVITE_USES = 50;
 export const MIN_INVITE_TTL_SECONDS = 60;
@@ -221,9 +305,19 @@ export const MAX_INVITE_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const inviteCreateParamsSchema = z.object({
   /** Role to grant. Required unless `preset` implies one. */
   role: accountRoleSchema.optional(),
-  preset: invitePresetSchema.optional(),
-  /** Skills stamped on the account created at redemption. */
-  skills: z.array(z.string().min(1).max(40)).max(20).optional(),
+  /** Accepts `security-test` / `ops` / `mobile-operator`; stored canonical. */
+  preset: z
+    .preprocess(
+      (value: unknown) =>
+        typeof value === 'string' ? (normalizeInvitePreset(value) ?? value) : value,
+      invitePresetSchema,
+    )
+    .optional(),
+  /**
+   * Extra skill tags. For a preset these are *appended* to the preset defaults;
+   * they can never replace them or widen the role.
+   */
+  skills: z.array(z.string().min(1).max(40)).max(MAX_INVITE_SKILLS).optional(),
   /** Channels the redeemed account is added to. Must exist in the workspace. */
   channelIds: z.array(z.string().min(1)).max(20).optional(),
   /** Redemption budget. Default 1 (one-shot link). */

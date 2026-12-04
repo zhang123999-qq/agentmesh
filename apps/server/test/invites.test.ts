@@ -199,6 +199,126 @@ describe('invite.create', () => {
   });
 });
 
+describe('invite presets (9-role matrix)', () => {
+  const MATRIX: readonly [string, string, string[]][] = [
+    ['coder', 'agent', ['coding', 'typescript', 'python', 'sandbox']],
+    ['orchestrator', 'agent', ['orchestration', 'planning', 'dag']],
+    ['reviewer', 'agent', ['code-review', 'architecture', 'lint']],
+    ['qa', 'agent', ['testing', 'e2e', 'vitest', 'verification']],
+    ['security_test', 'agent', ['security', 'pentest']],
+    ['operator', 'agent', ['ops', 'linux', 'docker']],
+    ['mobile_operator', 'agent', ['mobile', 'approval', 'triage']],
+    ['auditor', 'observer', ['audit', 'compliance']],
+  ];
+
+  it.each(MATRIX)(
+    'preset %s redeems with role %s and its exact default skills',
+    async (preset, role, skills) => {
+      const h = makeHarness();
+      const admin = h.accounts.seedAdmin({ name: 'root' });
+
+      const created = resultOf<{ invite: InviteView & { skills: string[] } }>(
+        await h.call(METHODS.invite.create, { preset }, adminCtx(admin.agentId)),
+      );
+      expect(created.invite.preset).toBe(preset);
+      expect(created.invite.role).toBe(role);
+      expect(created.invite.skills).toEqual(skills);
+
+      const creds = resultOf<Credentials>(
+        await h.call(METHODS.invite.redeem, {
+          code: created.invite.code,
+          name: `${preset}-agent`,
+        }),
+      );
+      const account = h.repos.accounts.get(creds.agentId);
+      expect(account?.role).toBe(role);
+      expect(account?.skills).toEqual(skills);
+    },
+  );
+
+  it('appends admin extras after the preset defaults instead of replacing them', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const created = resultOf<{ invite: InviteView & { skills: string[] } }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'reviewer', skills: ['browser', 'lint'] },
+        adminCtx(admin.agentId),
+      ),
+    );
+    // `lint` is already a default: it stays in place and is not duplicated.
+    expect(created.invite.skills).toEqual(['code-review', 'architecture', 'lint', 'browser']);
+  });
+
+  it('never lets a preset be widened into another role', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'auditor', role: 'agent', skills: ['shell'] },
+        adminCtx(admin.agentId),
+      ),
+    );
+    expect(created.invite.role).toBe('observer');
+
+    const creds = resultOf<Credentials>(
+      await h.call(METHODS.invite.redeem, { code: created.invite.code, name: 'auditor-agent' }),
+    );
+    const account = h.repos.accounts.get(creds.agentId);
+    expect(account?.role).toBe('observer');
+    expect(account?.skills).toEqual(['audit', 'compliance', 'shell']);
+  });
+
+  it('accepts the hyphenated aliases and stores the canonical preset', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const hyphen = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { preset: 'mobile-operator' }, adminCtx(admin.agentId)),
+    );
+    expect(hyphen.invite.preset).toBe('mobile_operator');
+    expect(hyphen.invite.role).toBe('agent');
+
+    const ops = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { preset: 'ops' }, adminCtx(admin.agentId)),
+    );
+    expect(ops.invite.preset).toBe('operator');
+
+    const security = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { preset: 'security-test' }, adminCtx(admin.agentId)),
+    );
+    expect(security.invite.preset).toBe('security_test');
+  });
+
+  it('rejects an unknown preset instead of silently falling back to custom', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const error = errorOf(
+      await h.call(METHODS.invite.create, { preset: 'wizard' }, adminCtx(admin.agentId)),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.InvalidParams);
+  });
+
+  it('keeps `custom` exactly as before: given role, given skills, nothing added', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const created = resultOf<{ invite: InviteView & { skills: string[] } }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'custom', role: 'observer', skills: ['read-only'] },
+        adminCtx(admin.agentId),
+      ),
+    );
+    expect(created.invite.role).toBe('observer');
+    expect(created.invite.skills).toEqual(['read-only']);
+  });
+});
+
 describe('invite.redeem', () => {
   it('creates a working account, joins the channels and spends the seat', async () => {
     const h = makeHarness();

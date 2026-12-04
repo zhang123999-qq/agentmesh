@@ -1,0 +1,290 @@
+import { openStore } from '@agentmesh/store';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { buildServer, type BuildServerOptions } from '../src/app.js';
+import { RegistrationLimiter } from '../src/modules/accounts.js';
+import {
+  FALLBACK_INVITE_GUIDE,
+  INVITE_GUIDE_VERSION,
+  renderInviteGuide,
+} from '../src/http/invite-guide.js';
+import { silentLogger, testConfig } from './helpers.js';
+
+const apps: FastifyInstance[] = [];
+
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+interface Harness {
+  app: FastifyInstance;
+  /** Mint an invite for `chn_ops` and return its plaintext code. */
+  invite: (options?: { preset?: string; ttlSeconds?: number }) => string;
+}
+
+function makeHarness(overrides: Partial<BuildServerOptions> = {}): Harness {
+  const app = buildServer({
+    config: testConfig(),
+    logger: silentLogger(),
+    store: openStore(':memory:'),
+    ...overrides,
+  });
+  apps.push(app);
+  const store = app.store;
+  if (store === undefined) throw new Error('store not wired');
+  store.repos.channels.create({ id: 'chn_ops', name: 'ops' });
+
+  return {
+    app,
+    invite: (options = {}) => {
+      const view = app.invites!.create(
+        {
+          preset: options.preset ?? 'coder',
+          channelIds: ['chn_ops'],
+          ttlSeconds: options.ttlSeconds ?? 3600,
+        },
+        'agt_admin',
+      );
+      return view.code;
+    },
+  };
+}
+
+describe('GET /invite/<code>.md', () => {
+  it('renders the real template with the invite values and spends no seat', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'coder' });
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}.md` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('text/markdown; charset=utf-8');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-robots-tag']).toBe('noindex, nofollow');
+
+    const body = response.body;
+    // Rendered from docs/templates/invite-agent-guide.md, not the short fallback.
+    expect(body).toContain('## 10. 完成判据');
+    expect(body).toContain(`guide_version: "${INVITE_GUIDE_VERSION}"`);
+    expect(body).toContain(`invite_code: "${code}"`);
+    expect(body).toContain('invite_preset: "coder"');
+    expect(body).toContain('granted_role: "agent"');
+    expect(body).toContain('channels: ["chn_ops"]');
+    expect(body).toContain(`/invite/${code}`);
+    // No placeholder may survive the render.
+    expect(body).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+
+    // Read-only: the seat is still there for the POST below.
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+    const redeem = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'guide-reader' },
+    });
+    expect(redeem.statusCode).toBe(200);
+  });
+
+  it('derives origin/ws_url from the request when no public origin is configured', async () => {
+    const { app, invite } = makeHarness();
+    const response = await app.inject({
+      method: 'GET',
+      url: `/invite/${invite()}.md`,
+      headers: { host: 'mesh.example' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('origin: "http://mesh.example"');
+    expect(response.body).toContain('ws_url: "ws://mesh.example/ws"');
+  });
+
+  it('prefers the configured public origin (ALLOWED_ORIGINS[0])', async () => {
+    const app = buildServer({
+      config: testConfig({ allowedOrigins: ['https://agentmesh.example.org'] }),
+      logger: silentLogger(),
+      store: openStore(':memory:'),
+    });
+    apps.push(app);
+    app.store!.repos.channels.create({ id: 'chn_ops', name: 'ops' });
+    const code = app.invites!.create({ preset: 'qa', channelIds: ['chn_ops'] }, 'agt_admin').code;
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}.md` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('origin: "https://agentmesh.example.org"');
+    expect(response.body).toContain('ws_url: "wss://agentmesh.example.org/ws"');
+  });
+
+  it('answers one uniform 404 for unknown, revoked and exhausted codes', async () => {
+    const { app, invite } = makeHarness();
+
+    const unknown = await app.inject({ method: 'GET', url: '/invite/does-not-exist.md' });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toEqual({ reason: 'invite_invalid' });
+
+    const revokedCode = invite();
+    const revokedId = app.invites!.list().find((i) => i.code === revokedCode)!.inviteId;
+    app.invites!.revoke(revokedId);
+    const revoked = await app.inject({ method: 'GET', url: `/invite/${revokedCode}.md` });
+    expect(revoked.statusCode).toBe(404);
+    expect(revoked.json()).toEqual({ reason: 'invite_invalid' });
+
+    const spentCode = invite();
+    await app.inject({ method: 'POST', url: `/invite/${spentCode}`, payload: { name: 'spent' } });
+    const spent = await app.inject({ method: 'GET', url: `/invite/${spentCode}.md` });
+    expect(spent.statusCode).toBe(404);
+    expect(spent.json()).toEqual({ reason: 'invite_invalid' });
+  });
+});
+
+describe('POST /invite/<code>', () => {
+  it('redeems once and returns the credentials', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'reviewer' });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      headers: { host: 'mesh.example' },
+      payload: { name: 'laptop-agent' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    const body = response.json();
+    expect(body).toMatchObject({
+      name: 'laptop-agent',
+      role: 'agent',
+      workspaceId: 'default',
+      channels: ['chn_ops'],
+      wsUrl: 'ws://mesh.example/ws',
+    });
+    expect(body.agentId).toMatch(/^agt_/);
+    expect(body.secret).toEqual(expect.any(String));
+    expect(body.inviteId).toMatch(/^inv_/);
+    // Preset skills travel with the account.
+    expect(app.store!.repos.accounts.getByNameAnyWorkspace('laptop-agent')?.skills).toEqual([
+      'code-review',
+      'architecture',
+      'lint',
+    ]);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'other-agent' },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({ reason: 'invite_exhausted' });
+  });
+
+  it('rejects a non-JSON content type with 415', async () => {
+    const { app, invite } = makeHarness();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/invite/${invite()}`,
+      headers: { 'content-type': 'text/plain' },
+      payload: '{"name":"agent"}',
+    });
+
+    expect(response.statusCode).toBe(415);
+    expect(response.json()).toMatchObject({ reason: 'unsupported_media_type' });
+  });
+
+  it('rejects a body without a name with 400 invalid_params', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite();
+
+    for (const payload of [{}, { name: 42 }, []]) {
+      const response = await app.inject({ method: 'POST', url: `/invite/${code}`, payload });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ reason: 'invalid_params', field: 'name' });
+    }
+
+    // None of the rejected attempts spent the seat.
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+  });
+
+  it('answers 404 invite_invalid for unknown codes', async () => {
+    const { app } = makeHarness();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/invite/nope-does-not-exist',
+      payload: { name: 'agent' },
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ reason: 'invite_invalid' });
+  });
+
+  it('maps the per-IP redemption budget to 429 + retry-after', async () => {
+    const { app, invite } = makeHarness({
+      invites: { registerLimiter: new RegistrationLimiter({ max: 1 }) },
+    });
+    const first = await app.inject({
+      method: 'POST',
+      url: `/invite/${invite()}`,
+      payload: { name: 'first' },
+    });
+    expect(first.statusCode).toBe(200);
+
+    const limited = await app.inject({
+      method: 'POST',
+      url: `/invite/${invite()}`,
+      payload: { name: 'second' },
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toEqual(expect.any(String));
+    expect(limited.json()).toMatchObject({ reason: 'too_many_redemptions' });
+    expect(typeof limited.json().retryAfterMs).toBe('number');
+  });
+
+  it('has a fallback guide that renders complete when the template is missing', () => {
+    // The route uses this text when neither the `dist` copy nor the repo file
+    // can be read; it must still answer with a usable, fully-rendered guide.
+    const rendered = renderInviteGuide(FALLBACK_INVITE_GUIDE, {
+      origin: 'https://mesh.example',
+      wsUrl: 'wss://mesh.example/ws',
+      code: 'code-abc',
+      preset: 'coder',
+      role: 'agent',
+      expiresAt: '2026-01-01T00:00:00.000Z',
+      channelIds: ['chn_ops'],
+    });
+
+    expect(rendered).toContain('https://mesh.example/invite/code-abc');
+    expect(rendered).toContain('wss://mesh.example/ws');
+    expect(rendered).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+  });
+});
+
+describe('renderInviteGuide', () => {
+  it('leaves unknown placeholders untouched and keeps `$` sequences literal', () => {
+    const rendered = renderInviteGuide('a={{CODE}} b={{NOPE}} c=$&', {
+      origin: 'https://o',
+      wsUrl: 'wss://o/ws',
+      code: '$&',
+      preset: 'custom',
+      role: 'observer',
+      expiresAt: '2026-01-01T00:00:00.000Z',
+      channelIds: [],
+      generatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    expect(rendered).toBe('a=$& b={{NOPE}} c=$&');
+  });
+
+  it('renders channels as a JSON array', () => {
+    const rendered = renderInviteGuide('{{CHANNELS_JSON}}', {
+      origin: 'https://o',
+      wsUrl: 'wss://o/ws',
+      code: 'c',
+      preset: 'custom',
+      role: 'agent',
+      expiresAt: '2026-01-01T00:00:00.000Z',
+      channelIds: ['chn_a', 'chn_b'],
+    });
+
+    expect(rendered).toBe('["chn_a","chn_b"]');
+  });
+});

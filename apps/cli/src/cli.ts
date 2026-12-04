@@ -85,9 +85,15 @@ Account:
   agent disable --agent-id <id> [--reason <text>]
 
 Invites (workspace admin):
-  invite create (--preset auditor|security_test|operator | --role <role>)
-                [--skills a,b] [--channels <id,...>] [--max-uses <n>]
+  invite create (--preset <preset> | --role <role>) [--skills a,b]
+                [--channels <id,...>] [--max-uses <n>]
                 [--ttl <seconds>] [--web-base https://host]
+                presets: coder | orchestrator | reviewer | qa
+                         | security_test | operator | mobile_operator
+                         | auditor | custom
+                         (aliases: security-test, ops, mobile-operator)
+                a preset pins the role and its default skills; --skills adds
+                extra tags on top and cannot widen the role
   invite list
   invite revoke --invite <id>
   join --code <code> --name <name>

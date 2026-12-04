@@ -1,4 +1,5 @@
 import type { AgentMeshClient } from '@agentmesh/sdk';
+import { INVITE_PRESETS, normalizeInvitePreset } from '@agentmesh/protocol';
 
 import { optionalInt, optionalList, optionalString, requireString, UsageError } from '../args.js';
 import { emit, type CommandContext } from '../context.js';
@@ -16,12 +17,19 @@ interface InviteView {
   code: string;
   role: string;
   preset: string;
+  skills: string[];
   channelIds: string[];
   maxUses: number;
   uses: number;
   expiresAt: number;
   status: string;
 }
+
+/** `custom` is listed last on purpose: it is the escape hatch, not a default. */
+const PRESET_LIST = [
+  ...INVITE_PRESETS.filter((preset) => preset !== 'custom'),
+  'custom',
+].join(' | ');
 
 function inviteUrl(code: string, webBase: string | undefined): string | undefined {
   if (webBase === undefined) return undefined;
@@ -32,7 +40,7 @@ export async function runInviteCreate(
   client: AgentMeshClient,
   ctx: CommandContext,
 ): Promise<void> {
-  const preset = optionalString(ctx.args, 'preset');
+  const presetArg = optionalString(ctx.args, 'preset');
   const role = optionalString(ctx.args, 'role');
   const skills = optionalList(ctx.args, 'skills');
   const channels = optionalList(ctx.args, 'channels');
@@ -40,8 +48,18 @@ export async function runInviteCreate(
   const ttl = optionalInt(ctx.args, 'ttl');
   const webBase = optionalString(ctx.args, 'web-base');
 
+  // Accept the hyphenated spellings (`security-test`, `ops`, `mobile-operator`)
+  // here rather than letting them reach the wire and fail as a schema error.
+  const preset = presetArg === undefined ? undefined : normalizeInvitePreset(presetArg);
+  if (presetArg !== undefined && preset === undefined) {
+    throw new UsageError(`unknown preset: ${presetArg}\npresets: ${PRESET_LIST}`);
+  }
+
   if (preset === undefined && role === undefined) {
-    throw new UsageError('invite create requires --preset <p> or --role <role>');
+    throw new UsageError(`invite create requires --preset <preset> or --role <role>\npresets: ${PRESET_LIST}`);
+  }
+  if (preset === 'custom' && role === undefined) {
+    throw new UsageError('--preset custom requires an explicit --role <role>');
   }
 
   const { invite } = await client.createInvite({
@@ -61,6 +79,7 @@ export async function runInviteCreate(
       `invite ${invite.inviteId} (${invite.preset} → ${invite.role})`,
       `code:    ${invite.code}`,
       ...(url === undefined ? [] : [`link:    ${url}`]),
+      `skills:  ${invite.skills.length === 0 ? '—' : invite.skills.join(', ')}`,
       `uses:    ${invite.uses}/${invite.maxUses}`,
       `expires: ${formatTime(invite.expiresAt)}`,
       ...(invite.channelIds.length === 0 ? [] : [`channels: ${invite.channelIds.join(', ')}`]),

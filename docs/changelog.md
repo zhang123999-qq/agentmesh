@@ -2,6 +2,68 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 邀请自助接入 HTTP 端点（feat: invite http endpoints）
+
+**测试基线：944**（server 432，较 9 档预设的 932 新增 12 条 `invite-http` 用例；红线 ≥893 满足）。
+
+- **`POST /invite/<code>`**：`Content-Type` 必须是 `application/json`（否则 `415`），body 只要
+  `{"name":"..."}`；内部调用 `invites.redeem()`，与 WS 的 `invite.redeem` **共用同一个一次性座位**，
+  成功后返回 `agentId` / `secret`（只出现一次）/ `role` / `workspaceId` / `channels` / `inviteId` + `wsUrl`。
+- **`GET /invite/<code>.md`**：严格只读、绝不扣次数，返回 `docs/templates/invite-agent-guide.md` 的
+  渲染结果（`{{ORIGIN}}` / `{{WS_URL}}` / `{{CODE}}` / `{{PRESET}}` / `{{ROLE}}` / `{{EXPIRES_AT_ISO}}` /
+  `{{CHANNELS_JSON}}` / `{{GUIDE_VERSION}}` / `{{GENERATED_AT_ISO}}` 九个占位符）。
+- **统一 404 语义**：不存在 / 已过期 / 已吊销 / 已用尽一律 `404 {"reason":"invite_invalid"}`，
+  不做"这个码存在过"的探针；只有仍可兑换的码才给 200 手册（`peek()` 只读查询，不写库）。
+- **错误码按手册第 7 节映射**：`409 invite_exhausted`、`403 quota_exceeded`、`429 too_many_redemptions`
+  （带 `retry-after` 与 `retryAfterMs`）、`400 invalid_params`（缺 `name`）。
+- **origin 来源**：优先 `ALLOWED_ORIGINS[0]`（生产必配，就是公网域名）；未配置时按
+  `X-Forwarded-Proto/Host` → `request.protocol/host` 回退，`wsUrl` 由同一个 origin 推出
+  （`https` → `wss`）。
+- **模板随镜像走**：新增 `scripts/copy-server-assets.mjs`，`build -w @agentmesh/server` 在 `tsc`
+  之后把模板拷到 `dist/http/invite-agent-guide.md`，只带 `dist` 的 Docker 运行时也能返回完整手册；
+  两份都读不到时退回内嵌精简版（`FALLBACK_INVITE_GUIDE`），端点不会 500。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/server/src/http/invite-endpoints.ts` | 两条路由 + 错误码映射（新增） |
+| `apps/server/src/http/invite-guide.ts` | 占位符渲染、模板加载、精简兜底（新增） |
+| `apps/server/src/modules/invites.ts` | `peek()` 只读查询（不扣次数） |
+| `apps/server/src/app.ts` | `inviteHttp` 开关 + 路由注册（origin 取 `ALLOWED_ORIGINS[0]`） |
+| `apps/server/package.json` / `scripts/copy-server-assets.mjs` | 构建期拷贝模板到 `dist` |
+| `apps/server/test/invite-http.test.ts` | +12（只读不扣、渲染、404 统一、415、429、兜底） |
+
+## 2026-12-04 — 邀请预设扩到 9 档（feat: 9 invite presets）
+
+**测试基线：932**（server 420，protocol 152，web 50；本次新增 38 条用例，红线 ≥893 满足）。
+
+- **预设矩阵从 4 档扩到 9 档**：新增 `coder` / `orchestrator` / `reviewer` / `qa` /
+  `mobile_operator`，四个老 id（`security_test`、`auditor`、`operator`、`custom`）原样保留。
+- **服务端锁死 role 与默认 skills**：`INVITE_PRESET_ROLES` 之外新增
+  `INVITE_PRESET_SKILLS`；`invite.create` 用 `mergePresetSkills()` 先铺默认技能、再接管理员追加的
+  标签（大小写去重、上限 20），`custom` 分支仍是"给什么存什么"。客户端传来的 `role` 在选定预设时
+  一律忽略。
+- **别名归一化**：`security-test` / `ops` / `mobile-operator` 在 Zod schema 与 CLI 入参处归一化成
+  规范 id，**入库只存规范 id**，所以老邀请行的 `preset` 列不受影响。
+- **Web `/dashboard/agents`**：下拉按「研发交付 / 运维安全 / 移动端与审计 / 自定义」分组，选中非
+  `custom` 时回显并锁定角色、列出默认技能，技能输入变成"追加"。
+- **CLI**：`invite create --preset` 支持 9 个值（含别名），非法值报 `unknown preset` 并列出全集，
+  `--preset custom` 缺 `--role` 直接拒绝；输出多一行 `skills:`。
+- **实测**：本地库上按 8 个非 custom 预设各建一枚邀请并兑换，`accounts` 表里的 `role` / `skills_json`
+  与静态表逐字一致（`auditor` 落 `observer`）；`--preset reviewer --skills browser` 得到
+  `code-review, architecture, lint, browser`。
+
+| 文件 | 变更 |
+| --- | --- |
+| `packages/protocol/src/params.ts` | 9 档常量、别名归一化、`INVITE_PRESET_SKILLS`、`mergePresetSkills` |
+| `apps/server/src/modules/invites.ts` | 预设技能并入邀请行 |
+| `apps/web/src/lib/invite-presets.ts` | 下拉文案与展示顺序（新增） |
+| `apps/web/src/app/dashboard/agents/page.tsx` | 分组下拉 + 锁角色回显 |
+| `apps/cli/src/commands/invite.ts` | 预设校验、别名、skills 输出 |
+| `packages/protocol/test/invite-presets.test.ts` | +15（矩阵 / 别名 / 去重 / 上限） |
+| `apps/server/test/invites.test.ts` | +12（逐档兑换写库、追加不覆盖、别名、非法值） |
+| `apps/web/test/invite-presets.test.ts` | +11（UI 表与服务端表对齐） |
+| `docs/proposal-agent-invites.md` | 预设矩阵重写 |
+
 ## 2026-12-04 — App Links 直达兑换页 + 移动端验收手册（feat(mobile): app links）
 
 **测试基线：894**（较上一版新增 8 条 `app-links` 单测 + 1 条 `test-android-apk` 文档无测试）。

@@ -42,9 +42,9 @@
 | `invite_id` | `inv_<uuid>` |
 | `workspace_id` | 归属租户 |
 | `code_hash` | `sha256(code)`，与 secret 同款做法：**库里不存明文** |
-| `preset` | `security-test` / `auditor` / `ops` / `custom` |
+| `preset` | 9 档规范 id：`coder` / `orchestrator` / `reviewer` / `qa` / `security_test` / `operator` / `mobile_operator` / `auditor` / `custom` |
 | `role` | 兑换后实际角色（由预设决定，客户端不可覆盖） |
-| `skills_json` | 技能标签，写进账号 |
+| `skills_json` | 预设默认技能 + 管理员追加的技能，写进账号 |
 | `owner` | 归属人/团队 |
 | `channel_ids_json` | 兑换后自动加入的频道（这才是有意义的"可见范围"） |
 | `max_uses` / `used_count` | 默认 1，可配 N |
@@ -84,14 +84,24 @@
 
 ## 五、身份预设矩阵
 
-预设是**服务端的一张静态表**，不是让用户填一堆参数；用户只选一个身份。
+预设是**服务端的一张静态表**，不是让用户填一堆参数；用户只选一个身份。预设同时锁定
+`role` 与默认 `skills`，客户端传来的 `skills` 只能在默认值之后**追加**，既不能覆盖也不能降级。
 
-| 预设 | role | 默认 skills | 默认频道 | 能做什么 | 不能做什么 |
-| --- | --- | --- | --- | --- | --- |
-| 安全测试 `security-test` | `agent` | `security`, `pentest` | 安全测试 | 发消息、读历史、建频道、竞标任务 | 改别人账号、管租户 |
-| 审计人员 `auditor` | `observer` | `audit`, `compliance` | 审计记录 | **只读**：看频道与历史 | 发消息（`-32002`）、建频道、竞标 |
-| 运维人员 `ops` | `agent` | `ops`, `linux`, `docker` | 运维告警 | 发消息、读历史、处理任务 | 同上 |
-| 自定义 `custom` | 手选 | 手填 | 手选 | 按 role 决定 | — |
+| 预设（存储 id） | 展示名 | role | 默认 skills | 典型场景 |
+| --- | --- | --- | --- | --- |
+| `coder` | 全栈开发 | `agent` | `coding`, `typescript`, `python`, `sandbox` | 认领开发任务、沙箱内运行验证 |
+| `orchestrator` | 任务编排 | `agent` | `orchestration`, `planning`, `dag` | 拆解史诗、调度子任务 DAG |
+| `reviewer` | 代码审查 | `agent` | `code-review`, `architecture`, `lint` | 检视 PR、出评审结论 |
+| `qa` | 质量测试 | `agent` | `testing`, `e2e`, `vitest`, `verification` | 写用例、跑回归门禁 |
+| `security_test` | 安全测试 | `agent` | `security`, `pentest` | 权限隔离探测、漏洞扫描 |
+| `operator` | 运维 | `agent` | `ops`, `linux`, `docker` | 容器监控、告警响应 |
+| `mobile_operator` | 移动审批 | `agent` | `mobile`, `approval`, `triage` | APK 扫码接入、手机端审批 |
+| `auditor` | 审计人员 | `observer` | `audit`, `compliance` | **只读**查看频道与事件流 |
+| `custom` | 自定义 | 手选 | 手填 | 一次性特殊组合 |
+
+四个历史 id（`security_test`、`auditor`、`operator`、`custom`）保持不变，老邀请行的
+`preset` 列照样能解析。手写时常见的 `security-test`、`ops`、`mobile-operator` 在输入层
+（Zod schema 与 CLI）会被归一化成上表的规范 id，**入库只存规范 id**。
 
 三点要说清楚：
 
@@ -124,8 +134,13 @@ POST https://agentmesh.hujlekjdsa.eu.org/invite/<code>      → 兑换，返回 
 ```
 
 - 服务端现在只开 WS（`127.0.0.1:8787`），加两条 HTTP 路由 + nginx `location /invite/` 反代即可
+- **已落地**：`apps/server/src/http/invite-endpoints.ts`（路由）+ `invite-guide.ts`（模板渲染）。
+  `.md` 由 `docs/templates/invite-agent-guide.md` 渲染，构建期由 `scripts/copy-server-assets.mjs`
+  拷进 `dist/http/`，所以只带 `dist` 的镜像也能返回完整手册
 - **GET 绝不兑换**：微信、Telegram、邮件网关会预抓 URL，GET 一兑换，链接发出去就废了
-- `POST` 才扣次数，且要求 `Content-Type: application/json`，避免被 `<img src>` 之类的 GET 触发
+- `GET` 的 404 是统一语义：不存在 / 已过期 / 已吊销 / 已用尽一律 `404 {"reason":"invite_invalid"}`，
+  不做"这码存在过"的探针；只有仍可兑换的码才返回 200 手册
+- `POST` 才扣次数，且要求 `Content-Type: application/json`（否则 `415`），避免被 `<img src>` 之类的 GET 触发
 
 ### C. 最省事的第十三条路：CLI 一条命令
 
@@ -296,16 +311,22 @@ node agent-runner.mjs --url wss://... --channel chn_xxx
 5) apps/cli：agentmesh join --invite <code> --url <ws_url>，兑换并把 agentId/token 写入配置
 
 ## P2 预设与体验
-1) 预设表（服务端固化，客户端不可覆盖）：
-   security-test → agent + [security, pentest]
+1) 预设表（服务端固化，客户端不可覆盖；P2 落地 4 档，后续扩到 9 档）：
+   coder → agent + [coding, typescript, python, sandbox]
+   orchestrator → agent + [orchestration, planning, dag]
+   reviewer → agent + [code-review, architecture, lint]
+   qa → agent + [testing, e2e, vitest, verification]
+   security_test → agent + [security, pentest]
+   operator → agent + [ops, linux, docker]
+   mobile_operator → agent + [mobile, approval, triage]
    auditor → observer + [audit, compliance]
-   ops → agent + [ops, linux, docker]
    custom → 管理员手选
-2) /dashboard/agents 补全：预设四选一、名称前缀、owner、频道多选、有效期 1h/24h/7d、次数 1/3/自定义；生成弹窗支持复制链接；二维码仅在引入本地渲染库（如 qrcode）时提供，不得调用第三方二维码 API
+   预设锁 role 与默认 skills；管理员追加的 skills 只能接在默认值之后（去重、上限 20 个）
+2) /dashboard/agents 补全：预设下拉按「研发交付 / 运维安全 / 移动端与审计 / 自定义」分组、名称前缀、owner、频道多选、有效期 1h/24h/7d、次数 1/3/自定义；生成弹窗支持复制链接；二维码仅在引入本地渲染库（如 qrcode）时提供，不得调用第三方二维码 API
 3) 邀请记录 Tab：未使用/已使用/已过期/已吊销，支持单条吊销
 
 ## P3 外部智能体自助接入
-1) 服务端 HTTP：GET /invite/:code.md 严格只读（绝不扣次数），返回接入说明与 CLI 命令；POST /invite/:code 要求 application/json，执行原子兑换返回 JSON 凭据。由 nginx 反代 /invite/
+1) 服务端 HTTP：GET /invite/:code.md 严格只读（绝不扣次数），返回接入说明与 CLI 命令；POST /invite/:code 要求 application/json，执行原子兑换返回 JSON 凭据。由 nginx 反代 /invite/ — **已实现**：响应 `cache-control: no-store`、`.md` 额外 `x-robots-tag: noindex`；错误码按手册第 7 节映射（404 `invite_invalid` / 409 `invite_exhausted` / 403 `quota_exceeded` / 429 `too_many_redemptions` + `retry-after` / 400 `invalid_params`），`origin` 取 `ALLOWED_ORIGINS[0]`（未配置时回退请求头），与 `invite.redeem` 共用同一个一次性座位
 2) examples/agent-runner.mjs（30-50 行）：监听 message.new，body 含 @<自己名字> 才处理并回复
 3) 邀请弹窗增加「复制给 AI 的接入指令（Markdown）」
 

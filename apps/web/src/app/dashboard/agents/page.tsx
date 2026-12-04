@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 
@@ -30,13 +31,6 @@ interface ChannelOption {
   channelId: string;
   name: string;
 }
-
-const PRESETS: readonly { value: string; label: string; hint: string }[] = [
-  { value: 'security_test', label: '安全测试', hint: '授予 agent 角色，用于渗透/回归测试' },
-  { value: 'auditor', label: '审计人员', hint: '授予 observer 角色，仅后台只读' },
-  { value: 'operator', label: '运维', hint: '授予 agent 角色，接入频道日常操作' },
-  { value: 'custom', label: '自定义', hint: '手动指定角色与技能' },
-];
 
 const STATUS_LABEL: Record<string, string> = {
   active: '可用',
@@ -94,6 +88,9 @@ export default function AgentsPage() {
     () => agents.filter((agent) => !agent.disabledAt).length,
     [agents],
   );
+
+  const activePreset = presetOf(preset);
+  const lockedRole = activePreset?.role ?? null;
 
   const buildUrl = (code: string) => `${origin}/join?code=${encodeURIComponent(code)}`;
 
@@ -237,7 +234,7 @@ export default function AgentsPage() {
             <td style={{ padding: '12px 16px' }}>
               <code style={{ fontSize: 12 }}>{invite.code}</code>
               <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>
-                {invite.preset} → {invite.role}
+                {presetOf(invite.preset)?.label ?? invite.preset}（{invite.preset}） → {invite.role}
               </div>
             </td>
             <td style={{ padding: '12px 16px', fontSize: 12 }}>
@@ -362,22 +359,60 @@ export default function AgentsPage() {
                 <select
                   value={preset}
                   onChange={(e) => {
-                    const next = e.target.value;
-                    setPreset(next);
-                    if (next === 'auditor') setRole('observer');
-                    else if (next !== 'custom') setRole('agent');
+                    const next = presetOf(e.target.value);
+                    setPreset(e.target.value);
+                    if (next?.role) setRole(next.role);
                   }}
                   style={{ width: '100%', padding: '8px 12px', fontSize: 14 }}
                 >
-                  {PRESETS.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label} — {item.hint}
-                    </option>
+                  {PRESET_GROUPS.map((group) => (
+                    <optgroup key={group} label={group}>
+                      {PRESETS.filter((item) => item.group === group).map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label} — {item.hint}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>
 
-              {preset === 'custom' && (
+              {lockedRole !== null ? (
+                <div
+                  style={{
+                    marginBottom: 16,
+                    padding: '10px 12px',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: 12,
+                    color: 'var(--fg-muted)',
+                  }}
+                >
+                  <div style={{ marginBottom: 6 }}>
+                    角色已锁定：
+                    <strong style={{ color: 'var(--fg)' }}>{lockedRole}</strong>
+                    <span>（由服务端强制指定，客户端无法修改）</span>
+                  </div>
+                  <div>
+                    默认技能：
+                    {activePreset?.skills.map((skill) => (
+                      <span
+                        key={skill}
+                        style={{
+                          display: 'inline-block',
+                          marginRight: 6,
+                          padding: '1px 6px',
+                          borderRadius: 999,
+                          border: '1px solid var(--border)',
+                          color: 'var(--fg)',
+                        }}
+                      >
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : (
                 <div className="form-group" style={{ marginBottom: 16 }}>
                   <label style={{ display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500 }}>
                     角色
@@ -398,13 +433,15 @@ export default function AgentsPage() {
 
               <div className="form-group" style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500 }}>
-                  技能（逗号分隔，可选）
+                  {lockedRole === null ? '技能（逗号分隔，可选）' : '追加技能（可选）'}
                 </label>
                 <input
                   type="text"
                   value={skills}
                   onChange={(e) => setSkills(e.target.value)}
-                  placeholder="例如 shell, browser"
+                  placeholder={
+                    lockedRole === null ? '例如 shell, browser' : '在默认技能之后追加，例如 browser'
+                  }
                   style={{ width: '100%', padding: '8px 12px', fontSize: 14 }}
                 />
               </div>

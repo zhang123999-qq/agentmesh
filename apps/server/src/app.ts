@@ -53,6 +53,7 @@ import { HashChainMonitor } from './modules/hash-chain.js';
 import { registerRevocationModule } from './modules/revocation.js';
 import { registerInviteModule, type InviteModuleOptions, type InvitesService } from './modules/invites.js';
 import { registerWorkspaceModule } from './modules/workspace.js';
+import { registerInviteHttpRoutes } from './http/invite-endpoints.js';
 import { MetricsRegistry } from './metrics.js';
 import { TokenRevocationRegistry } from './auth/revocation.js';
 import { createHandlerRegistry, type HandlerRegistry } from './registry.js';
@@ -112,6 +113,11 @@ export interface BuildServerOptions {
     InviteModuleOptions,
     'db' | 'accounts' | 'invites' | 'channels' | 'members' | 'events' | 'workspaces'
   >;
+  /**
+   * Register the P3 self-service HTTP endpoints (`GET /invite/<code>.md`,
+   * `POST /invite/<code>`). Default: on whenever the invite module is wired.
+   */
+  readonly inviteHttp?: boolean;
   /**
    * Register the task module (US-008). Default: on whenever a store is wired.
    * Turn it off when the caller installs its own `task.*` stubs.
@@ -591,6 +597,22 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
         return reply.code(204).send();
       }
       return reply.code(200).send(outcome.response);
+    });
+  }
+
+  // Self-service invite endpoints (P3). Same seat as `invite.redeem`: the guide
+  // is read-only, the POST is the atomic one-shot redemption. Nginx proxies
+  // `/invite/` here, so nothing else needs to know about them.
+  if (app.invites !== undefined && options.inviteHttp !== false) {
+    registerInviteHttpRoutes(app, {
+      invites: app.invites,
+      wsPath: config.wsPath,
+      // In production ALLOWED_ORIGINS is mandatory and its first entry is the
+      // canonical public origin; dev falls back to the request headers.
+      ...(config.allowedOrigins[0] === undefined
+        ? {}
+        : { publicOrigin: config.allowedOrigins[0] }),
+      logger,
     });
   }
 
