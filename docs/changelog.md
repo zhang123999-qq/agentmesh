@@ -29,8 +29,9 @@
   `terminate`；协议 `ping` 与原生 pong 都清零计数（浏览器/WebView 回不了原生 pong）。客户端可见时
   25s 一次应用层 `ping`，Capacitor `appStateChange` 回前台立即健康检查 + 必要时续期/重连。
 - **实测**：`vitest run` 全绿 979；`npm run coverage` 九包 all ok（store 行 89.2% / 分支 83.4%，
-  server 行 90.4%）；`npm audit --omit=dev` 0 vulnerabilities；APK 重打 `versionCode 3`，
-  证书 SHA-256 `aaddccb0…61190ea`（与 `assetlinks.json` 一致），1,717,481 B。
+  server 行 90.4%）；`npm audit --omit=dev` 0 vulnerabilities；APK 重打 `versionCode 3 / versionName 1.2`，
+  证书 SHA-256 `aaddccb0…61190ea`（与 `assetlinks.json` 一致），1,717,477 B，模拟器冷/热启动与
+  深链两连测均不黑屏（详见下文「最终版打包」）。
 
 | 文件 | 变更 |
 | --- | --- |
@@ -44,7 +45,28 @@
 | `packages/sdk/src/client.ts` | `refresh()` + 绑定新 token |
 | `apps/web/src/lib/session.ts` | `needsRefresh` / `refreshTokenUsable` / `sessionFromAuth`，过期不再踢人 |
 | `apps/web/src/lib/sdk-provider.tsx` | 单飞续期、60s 检查、25s 应用层 ping、`appStateChange` |
-| `apps/web/android/app/build.gradle` | `versionCode 2 → 3` |
+| `apps/web/android/app/build.gradle` | `versionCode 2 → 3`、`versionName 1.1 → 1.2` |
+
+## 2026-12-04 — 最终版 APK（1.2 / code 3）与收尾验收
+
+**测试基线：979**（不变，本轮只有 gradle 版本号与文档）。构建**无任何硬编码登录凭据**：
+`NEXT_PUBLIC_LOGIN_AGENT_ID` / `NEXT_PUBLIC_LOGIN_SECRET` 在构建 shell 里为空串，
+`scripts/build-android.mjs` 只有在同时给出 `AGENTMESH_ANDROID_AGENT_ID` + `..._SECRET` 时才注入，
+本次两者都未设置；构建产物里检索不到这两个变量的残留引用，APK 是纯净包（打开即「请先登录」）。
+
+- **版本**：`versionCode 3`（覆盖安装可用）、`versionName 1.2`。
+- **签名**：`F:\Android\keys\agentmesh-release.jks`，V2 证书 SHA-256
+  `aaddccb0bce3f4957062e7fd2201646e4a05f7c00fe5cb64cb9206ace61190ea`，与线上 `assetlinks.json` 一致。
+- **体积**：1,717,477 B（上一版 1.1 / code 2 为 1,717,848 B）。
+- **模拟器实测**（AVD `agentmesh`，`adb install -r` 覆盖成功 → `versionCode=3 versionName=1.2`）：
+  - 冷启 31,826 B，落在 `/chat`「请先登录」；HOME 回前台 31,473 B，不重载；
+  - 深链 `?code=TESTCODE1` 86,609 B 直达「加入 AgentMesh」表单；
+  - **同页再收 `?code=TESTCODE2` 仍 86,609 B（逐字节一致）**，`logcat` 无 `net::ERR_*`、无二次
+    `Starting BridgeActivity`——上一轮修掉的热启动黑屏没有回归。
+- **诚实边界**：`appStateChange` 触发的是"回前台即健康检查 + 必要时续期"，其**续期**分支需要
+  真实服务端 + 短 TTL 才能观察（`JWT_EXPIRES_IN_SECONDS=120` 等 3 分钟看是否原地续期）；
+  本轮只验证了回前台不黑屏、不重载、连接状态正常展示，续期路径由 979 条测试里的
+  `auth-refresh`（6）、`refresh-tokens`（6）、SDK e2e（1）、session（13）覆盖，**未做真机长跑**。
 
 ## 2026-12-04 — 独立监听脚本端点（feat: invite listener script endpoint）
 

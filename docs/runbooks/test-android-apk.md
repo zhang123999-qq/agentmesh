@@ -26,7 +26,7 @@
 
 判读：
 
-- `versionCode` 必须比线上大（当前发布的是 1.1 / 2）。
+- `versionCode` 必须比线上大（当前发布的是 1.2 / 3）。
 - 证书 SHA-256 必须等于 `assets/public/.well-known/assetlinks.json` 里的值。
 - 想确认是不是"烘了账号的测试包"：`Select-String` 搜 `agt_[0-9a-f]{8}-`，纯净包应当零命中。
 
@@ -129,6 +129,18 @@ Warning: Activity not started, intent has been delivered to currently running to
 **判读**：三张截图字节数一致说明渲染结果一致（黑屏是 22,120 B 那种接近纯黑的图）；
 `logcat` 里只应出现冷启那一次 `D Capacitor: Starting BridgeActivity`，热启动期间再出现
 就说明被重新拉起（不该发生）。
+
+### 3.6 最终版（1.2 / code 3，v13 续期）复测
+
+同一台 AVD 上覆盖安装 `1,717,477 B` 的 `1.2 / code 3` 包（签名未变），同日复测：
+
+| 步骤 | 证据 | 结论 |
+| --- | --- | --- |
+| `adb install -r` | `Performing Streamed Install / Success`；`dumpsys package` → `versionCode=3 versionName=1.2` | 覆盖升级成功 |
+| 冷启 | 截图 31,826 B，落在 `/chat`「请先登录 / 去登录」 | 不黑屏 |
+| HOME 后回前台（热启动） | `Warning: Activity not started, its current task has been brought to the front`；截图 31,473 B | 不黑屏、不重载 |
+| 深链 `?code=TESTCODE1` | 截图 86,609 B，落在「加入 AgentMesh」表单 | 直达兑换页 |
+| 同页再收 `?code=TESTCODE2` | 截图 86,609 B（与上一条逐字节一致），`logcat` 无 `net::ERR_*`、无二次 `Starting BridgeActivity` | 原黑屏场景已消失 |
 
 ## 4. 端到端兑换：先测失败路径，再测成功路径
 

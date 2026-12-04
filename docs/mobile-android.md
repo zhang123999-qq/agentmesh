@@ -207,6 +207,24 @@ cd F:\代码\agentmesh\apps\web\android
 - **没有在 CI 里构建 APK**：`android/` 的 Gradle 构建需要 Android SDK，GitHub 托管 runner 有，但当前没有加 job（避免拖慢每次提交）。需要的话可以单加一个只跑 release 的手动 workflow。
 - **targetSdk 37 / minSdk 26**：Android 8.0 以下装不上；上架前按商店当年要求复核 targetSdk。
 
+## 当前发布版本
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | `versionCode 3` / `versionName 1.2` |
+| 体积 | 1,717,477 B |
+| 签名 | `F:\Android\keys\agentmesh-release.jks`，V2 证书 SHA-256 `aaddccb0bce3f4957062e7fd2201646e4a05f7c00fe5cb64cb9206ace61190ea`（= 线上 `assetlinks.json`） |
+| 登录凭据 | **未内置**（`NEXT_PUBLIC_LOGIN_*` 为空，装完是「请先登录」的纯净包） |
+| 产物 | `apps/web/android/app/build/outputs/apk/release/app-release.apk` |
+
+复现命令（环境：JDK 25 + Android SDK build-tools 37.0.0）：
+
+```powershell
+npm run build -w @agentmesh/web
+npm run android:sync -w @agentmesh/web
+cd apps/web/android; .\gradlew.bat assembleRelease --console=plain
+```
+
 ## 验收清单（出包后照着走）
 
 1. **装得上**：先 `adb uninstall com.agentmesh.admin` 再 `install -r`（签名不同必须卸）；`aapt2 dump badging` 的
