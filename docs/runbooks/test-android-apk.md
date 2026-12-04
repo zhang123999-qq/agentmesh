@@ -89,6 +89,47 @@ TotalTime: 969
 `resolveInitialDeepLink` 的作用）。如果落到了聊天页/登录页，说明深链没被 `parseJoinDeepLink`
 接受，或 `isDeepLinkClaimed()` 被提前消费。
 
+## 3.5 热启动：App 已在运行时再点链接（曾经的黑屏来源）
+
+冷启动过了不代表热启动没问题。`am start` 输出 `intent has been delivered to currently
+running top-most instance`，就说明这次走的是 `appUrlOpen`，**不是**冷启动那条路：
+
+```
+Warning: Activity not started, intent has been delivered to currently running top-most instance.
+```
+
+两种落点都要测，判据只有一个：**屏幕必须出现「加入 AgentMesh」表单，不能变黑**。
+
+```powershell
+# A) 当前停在 /chat（或任意非 /join 页）→ 应当客户端跳转到 /join 并渲染表单
+& $adb -s emulator-5554 shell am start -a android.intent.action.VIEW `
+    -d "https://agentmesh.hujlekjdsa.eu.org/join?code=FIRSTLINK111"
+# B) 当前已经停在 /join → 再发一条新链接，必须换码重渲染，而不是刷页面
+& $adb -s emulator-5554 shell am start -a android.intent.action.VIEW `
+    -d "https://agentmesh.hujlekjdsa.eu.org/join?code=SECONDLINK222"
+& $adb -s emulator-5554 shell input keyevent 111   # 收键盘再截图，否则 IME 挡住表单
+& $adb -s emulator-5554 exec-out screencap -p > after-second-link.png
+```
+
+**为什么不能靠 `location.replace('/join/')` 重载**：`output: 'export'` + `trailingSlash: true`
+只产出 `out/join/index.html`，没有目录索引重定向。Capacitor 的本地资源服务收到
+`/join/` / `/join` 这种"文档级"请求没有可交付的文件，WebView 就停在空白页——也就是黑屏。
+所以同页收到新链接时只做两件事：`history.replaceState` 镜像 URL + 把新 `code` 交给 React
+（`publishJoinCode`），**绝不重新加载文档**。
+
+今天在模拟器实测（模拟器 AVD `agentmesh`，安装 1,717,848 B 的 release 包）：
+
+| 步骤 | 命令输出特征 | 截图 |
+| --- | --- | --- |
+| 冷启（无链接） | 落到 `/chat`「请先登录」 | 32,321 B |
+| A：`/chat` 上收链接 | `intent has been delivered…` | 87,316 B 表单 |
+| B：`/join` 上再收链接 | 同上，无 `Starting BridgeActivity`、无 `net::ERR_*` | 87,316 B 表单 |
+| B 之后第三条第链接 | 同上 | 87,316 B 表单 |
+
+**判读**：三张截图字节数一致说明渲染结果一致（黑屏是 22,120 B 那种接近纯黑的图）；
+`logcat` 里只应出现冷启那一次 `D Capacitor: Starting BridgeActivity`，热启动期间再出现
+就说明被重新拉起（不该发生）。
+
 ## 4. 端到端兑换：先测失败路径，再测成功路径
 
 **失败路径**（不需要任何凭据，随时可测）：随便填个名字点「兑换并登录」，应当先出现
@@ -129,6 +170,8 @@ node apps/cli/dist/bin.js invite create --channel <channel-id> --name "小张的
 | 一直白屏、日志里 `net::ERR_FILE_NOT_FOUND` | `out/` 没重新导出或 `android:sync` 漏跑 | 重跑 `npm run android:sync` 再打包 |
 | 兑换一直转圈不报错 | WS 连不上（域名/证书/ALLOWED_ORIGINS） | 用 `wscat -c wss://...` 从电脑先验 |
 | 点链接进浏览器而不是 App | 签名不匹配或 assetlinks 未生效 | 回到第 2 节看 `--> true` |
+| 热启动后整屏黑、截图约 20–25 KB | 同页重入被做成了文档重载（`/join/` 无 index 可交付） | 已修：同页只换 state；回归看 3.5 节，别再改回 `location.replace` |
+| 热启动后表单不出现、仍停在上一个页面 | `appUrlOpen` 没注册或被 `isDeepLinkClaimed()` 提前吞掉 | logcat 搜 `App` 插件日志；确认 `AppUrlListener` 挂在 `RootLayout` |
 
 ## 6. 真机上的额外注意
 
@@ -143,7 +186,8 @@ node apps/cli/dist/bin.js invite create --channel <channel-id> --name "小张的
 1. 卸载旧包 → 装新包 → `pm get-app-links` 记初始状态。
 2. 等 30s，logcat 找 `--> true`，再查一次 `pm get-app-links` 应为 `verified`。
 3. 隐式 Intent 开门 → 必须落兑换页（不是 `/chat`）。
-4. 假码兑换 → 出现 `invite is not valid`（链路通）。
-5. 真码兑换 → 自动登录进聊天 → 发一条消息 → 服务端能收到。
-6. 后台 2 分钟再回前台 → 自动重连、消息补齐（`seq` 连续）。
-7. 在后台把这个 agent 停用 → App 应当立刻断开并提示，而不是继续假装在线。
+4. 热启动两连测（3.5 节）：停在 `/chat` 收链接 → 表单；停在 `/join` 再收一条 → 换码重渲染、不黑屏。
+5. 假码兑换 → 出现 `invite is not valid`（链路通）。
+6. 真码兑换 → 自动登录进聊天 → 发一条消息 → 服务端能收到。
+7. 后台 2 分钟再回前台 → 自动重连、消息补齐（`seq` 连续）。
+8. 在后台把这个 agent 停用 → App 应当立刻断开并提示，而不是继续假装在线。

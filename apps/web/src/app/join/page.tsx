@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { subscribeJoinCode } from '@/lib/app-links';
 import { useSdk } from '@/lib/sdk-provider';
 import { saveSession } from '@/lib/session';
 import { useToast } from '@/lib/toast';
@@ -56,12 +57,32 @@ export default function JoinPage() {
   const [error, setError] = useState('');
   const [redeemed, setRedeemed] = useState<Redeemed | null>(null);
   const [signedIn, setSignedIn] = useState(false);
+  /** Latest code seen, so an in-flight redemption cannot clobber a newer link. */
+  const codeRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const value = (params.get('code') ?? '').trim();
-    setCode(value === '' ? null : value);
+    const readCode = (): string | null => {
+      const params = new URLSearchParams(window.location.search);
+      const value = (params.get('code') ?? '').trim();
+      return value === '' ? null : value;
+    };
+
+    codeRef.current = readCode();
+    setCode(codeRef.current);
     setParsed(true);
+
+    // Warm start on this very page: the native listener publishes the new code
+    // instead of reloading the WebView (a document navigation to `/join/` has
+    // no index.html to land on in the static export → black screen).
+    return subscribeJoinCode((next) => {
+      codeRef.current = next;
+      setCode(next);
+      setParsed(true);
+      setError('');
+      setBusy(false);
+      // A fresh invite replaces whatever the previous one produced.
+      setRedeemed(null);
+    });
   }, []);
 
   const copy = async (text: string, label: string) => {
@@ -76,6 +97,7 @@ export default function JoinPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (code === null) return;
+    const submitted = code;
     const trimmed = name.trim();
     if (trimmed === '') {
       setError('请先填一个名字，它会显示在聊天和成员列表里。');
@@ -86,7 +108,7 @@ export default function JoinPage() {
     try {
       // Anonymous socket: a stale local session must not be attached here.
       const anon = await connect(serverUrl);
-      const result = await anon.redeemInvite({ code, name: trimmed });
+      const result = await anon.redeemInvite({ code: submitted, name: trimmed });
       const auth = await anon.authenticate({
         agentId: result.agentId,
         secret: result.secret,
@@ -106,6 +128,9 @@ export default function JoinPage() {
       // Drop the code from the address bar once it has been spent.
       window.history.replaceState(null, '', '/join');
     } catch (err) {
+      // A newer invite link replaced this form while we were waiting: its
+      // error must not surface on top of the new code.
+      if (codeRef.current !== submitted) return;
       setError(mapRedeemError(err));
     } finally {
       setBusy(false);

@@ -2,6 +2,38 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 修热启动深链黑屏（fix: warm-start appUrlOpen black screen）
+
+**测试基线：953**（web 59，较 944 新增 9 条 `app-links` 用例；红线 ≥893 满足）。
+
+- **问题**：App 已在前台/后台运行时再点邀请链接（`intent has been delivered to currently
+  running top-most instance`，即 `appUrlOpen`），如果此时正停在 `/join`，旧代码会执行
+  `window.location.replace('/join/?code=…')` 做**文档级重载**——整屏变黑。
+- **根因**：`output: 'export'` + `trailingSlash: true` 只产出 `out/join/index.html`，没有目录索引
+  重定向；Capacitor 的本地资源服务拿到 `/join/` / `/join` 这种文档请求没有可交付文件，WebView
+  停在空白页。**客户端路由**（`router.replace`）不碰文件系统，所以从别的页面进来一直是好的。
+- **修复**：`app-links.ts` 新增 `planJoinDeepLink()` / `planJoinRoute()` 输出 `{href, code, inPlace}`；
+  `AppUrlListener` 在 `inPlace` 时只做 `history.replaceState` 镜像 URL + `publishJoinCode(code)`，
+  绝不导航。`JoinPage` 订阅 `subscribeJoinCode`，换码时重置 `redeemed` / `error` / `busy` 并重渲染
+  表单；提交用 `codeRef` 记录当前码，旧请求的错误不会盖到新表单上。
+- **未采用**：给 `/join` 加带尾斜杠的 `window.location.assign`——同样会打到没有索引的目录，只是把
+  黑屏从"同页"扩散到"所有热启动"。尾斜杠只在站点侧 URL 上保留（Nginx/Caddy 会自动处理），壳内一律
+  走客户端路由。
+- **实测**（模拟器 AVD `agentmesh`，release 包 1,717,848 B / 签名未变）：
+  - 冷启无链接 → `/chat`「请先登录」，截图 32,321 B；
+  - 停在 `/chat` 收链接 → 兑换表单，87,316 B；
+  - **停在 `/join` 再收第二条链接 → 仍是表单 87,316 B（修复前同场景是 22,120 B 的纯黑屏）**；
+  - 第三条链接同样正常；`logcat` 全程只有冷启那一次 `Starting BridgeActivity`，无 `net::ERR_*`。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/web/src/lib/app-links.ts` | `planJoinDeepLink` / `planJoinRoute` / `subscribeJoinCode` / `publishJoinCode` |
+| `apps/web/src/components/AppUrlListener.tsx` | 同页只更新状态，移除 `location.replace` 重载 |
+| `apps/web/src/app/join/page.tsx` | 订阅换码、重置表单、`codeRef` 防旧请求串台 |
+| `apps/web/test/app-links.test.ts` | +9（决策表 / 尾斜杠 / 连续换码 / 退订） |
+| `docs/runbooks/test-android-apk.md` | 新增 3.5 节热启动两连测 + 判读表两行 |
+| `docs/mobile-android.md` | 热启动两行拆开写，补"为什么同页不能重载" |
+
 ## 2026-12-04 — 邀请自助接入 HTTP 端点（feat: invite http endpoints）
 
 **测试基线：944**（server 432，较 9 档预设的 932 新增 12 条 `invite-http` 用例；红线 ≥893 满足）。

@@ -172,8 +172,15 @@ cd F:\代码\agentmesh\apps\web\android
 | 站点侧 | `apps/web/public/.well-known/assetlinks.json`：`package_name=com.agentmesh.admin` + release 证书 SHA-256 |
 | 原生侧 | `AndroidManifest.xml` 的 intent-filter：`autoVerify="true"`、`scheme=https`、`host=<domain>`、`path=/join` |
 | 冷启动 | `apps/web/src/components/AppUrlListener.tsx` 在 `RootLayout` 挂载；`src/app/page.tsx` 先用 `resolveInitialDeepLink(App)` 判断要不要跳 `/chat` |
-| 热启动 | `appUrlOpen` 监听 → `router.replace('/join/?code=...')`（已在 `/join` 时直接 `location.replace` 重载） |
+| 热启动（别的页面） | `appUrlOpen` → `planJoinDeepLink()` → `router.replace('/join?code=...')`（客户端路由，不加载文档） |
+| 热启动（已在 `/join`） | 只 `history.replaceState` 镜像 URL + `publishJoinCode(code)`，由 `JoinPage` 订阅换码重渲染；**绝不重载文档** |
 | 解析 | `src/lib/app-links.ts` 的 `parseJoinDeepLink`：只接受 `http/https`，pathname 必须严格等于 `/join` 或 `/join/` |
+
+**为什么同页不能重载**：`output: 'export'` + `trailingSlash: true` 只产出 `out/join/index.html`，
+没有目录索引重定向，WebView 发文档级请求到 `/join/` 或 `/join` 时没有可交付文件，直接停在空白页
+（实测就是整屏黑、截图 ~22 KB）。这条曾经真的踩过：v1 的 `location.replace('/join/?code=…')`
+在"App 已停在兑换页时再点一条邀请链接"的场景下必然黑屏，现在改成状态更新，回归步骤见
+`docs/runbooks/test-android-apk.md` 第 3.5 节。
 
 **换签名必须同步改 assetlinks.json**，否则系统校验失败、点链接会退回浏览器。验证与排错步骤见
 `docs/runbooks/test-android-apk.md`（含 `pm get-app-links` 有延迟、以 logcat 的

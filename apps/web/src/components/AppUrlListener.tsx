@@ -6,8 +6,11 @@ import { App } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import {
   markDeepLinkClaimed,
-  parseJoinDeepLink,
+  planJoinDeepLink,
+  planJoinRoute,
+  publishJoinCode,
   resolveInitialDeepLink,
+  type JoinDeepLinkPlan,
 } from '@/lib/app-links';
 import { isNativeShell } from '@/lib/native';
 
@@ -17,6 +20,15 @@ import { isNativeShell } from '@/lib/native';
  * Captures both cold-start launch URLs (`App.getLaunchUrl()`) and warm-start
  * intents (`appUrlOpen`) and routes `/join?code=...` directly to the invite
  * redemption screen before `HomePage` can redirect to `/chat`.
+ *
+ * Warm starts are split in two on purpose:
+ * - from any other page → client-side `router.replace` (no document load);
+ * - while already on `/join` → publish the new code to `JoinPage`.
+ *
+ * The second case must never reload the page. `trailingSlash: true` makes the
+ * export emit `out/join/index.html` with no directory-index redirect, so a
+ * WebView document navigation to `/join/` (or `/join`) resolves to nothing and
+ * shows a blank screen — the `/join` black screen this component used to cause.
  */
 export function AppUrlListener() {
   const router = useRouter();
@@ -27,25 +39,22 @@ export function AppUrlListener() {
     let disposed = false;
     let handle: PluginListenerHandle | undefined;
 
-    const navigateToJoin = (target: string) => {
-      if (disposed) return;
+    const applyPlan = (plan: JoinDeepLinkPlan | null) => {
+      if (disposed || plan === null) return;
       markDeepLinkClaimed();
-      const currentPath = window.location.pathname;
-      if (currentPath === '/join' || currentPath === '/join/') {
-        // JoinPage parses `window.location.search` on mount; reload `/join/`
-        // cleanly if a new invite link arrives while already on `/join`.
-        const query = target.includes('?') ? target.slice(target.indexOf('?')) : '';
-        window.location.replace(`/join/${query}`);
+
+      if (plan.inPlace) {
+        // Keep the address bar honest without leaving the page, then let the
+        // mounted JoinPage swap its code and re-render the form.
+        window.history.replaceState(null, '', plan.href);
+        publishJoinCode(plan.code);
         return;
       }
-      router.replace(target);
+      router.replace(plan.href);
     };
 
     void App.addListener('appUrlOpen', (event) => {
-      const target = parseJoinDeepLink(event.url);
-      if (target !== null) {
-        navigateToJoin(target);
-      }
+      applyPlan(planJoinDeepLink(event.url, window.location.pathname));
     }).then((listener) => {
       if (disposed) {
         void listener.remove();
@@ -56,7 +65,7 @@ export function AppUrlListener() {
 
     void resolveInitialDeepLink(App).then((target) => {
       if (target !== null) {
-        navigateToJoin(target);
+        applyPlan(planJoinRoute(target, window.location.pathname));
       }
     });
 
