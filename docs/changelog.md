@@ -2,6 +2,33 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — App Links 直达兑换页 + 移动端验收手册（feat(mobile): app links）
+
+**测试基线：894**（较上一版新增 8 条 `app-links` 单测 + 1 条 `test-android-apk` 文档无测试）。
+
+- **点邀请链接直接进 App**：`https://<domain>/join?code=…` 现在由系统交给 APK（App Links /
+  verified deep link），不再先开浏览器。站点侧 `assetlinks.json` 已在线上返回 200 且与 release
+  证书指纹一致。
+- **冷启动协调**：`AppUrlListener` 挂在 `RootLayout`；`HomePage` 先用 `resolveInitialDeepLink(App)`
+  判断要不要跳 `/chat`，深链已认领时留在 `/join`。
+- **解析收窄**：`parseJoinDeepLink` 只接受 `http/https`、pathname 严格等于 `/join` 或 `/join/`，
+  避免任意 URL 把壳带跑。
+- **文档**：新增 `docs/runbooks/test-android-apk.md`（装机 → App Links 验证 → 深链 → 兑换 →
+  聊天 → 停用踢线，含实测输出与判读表）；`docs/mobile-android.md` 重写「已知边界」与「验收清单」，
+  补 App Links 一节，去掉早已不存在的 `/dashboard/tasks` 验收项。
+- **实测**：模拟器上隐式 Intent（不带 `-n 包名`）冷启 969 ms 直达 `/join` 兑换页；假码兑换返回
+  `invite is not valid`，证明静态资源、WS、错误渲染全通。
+
+| 文件 | 变更 |
+| --- | --- |
+| `apps/web/src/lib/app-links.ts` | 深链解析与认领状态（新增） |
+| `apps/web/src/components/AppUrlListener.tsx` | 冷/热启动监听与跳转（新增） |
+| `apps/web/test/app-links.test.ts` | +8 单测 |
+| `apps/web/src/app/page.tsx` / `layout.tsx` | 入口接入 listener 与初始深链 |
+| `apps/web/package.json` | `@capacitor/app` 依赖 |
+| `docs/runbooks/test-android-apk.md` | 验收手册（新增） |
+| `docs/mobile-android.md` | App Links 一节 + 已知边界 / 验收清单重写 |
+
 ## 2026-12-03 — 停用账号即时踢线 + 管理员轮换手册（fix: disable kills sessions）
 
 **测试基线：885**（server 407，较 P1 的 406 新增 1 条）。

@@ -162,20 +162,50 @@ cd F:\代码\agentmesh\apps\web\android
 
 **keystore 丢失 = 无法再更新已发布的应用**，请离线备份两份（含口令）。已发布包换签名只能让用户卸载重装。
 
+## App Links：点邀请链接直接进 App
+
+邀请链接是 `https://<domain>/join?code=<code>`。装了 APK 的手机点它，不再先开浏览器再跳转，
+而是系统直接把 URL 交给 App（App Links / verified deep link）。
+
+| 环节 | 实现 |
+| --- | --- |
+| 站点侧 | `apps/web/public/.well-known/assetlinks.json`：`package_name=com.agentmesh.admin` + release 证书 SHA-256 |
+| 原生侧 | `AndroidManifest.xml` 的 intent-filter：`autoVerify="true"`、`scheme=https`、`host=<domain>`、`path=/join` |
+| 冷启动 | `apps/web/src/components/AppUrlListener.tsx` 在 `RootLayout` 挂载；`src/app/page.tsx` 先用 `resolveInitialDeepLink(App)` 判断要不要跳 `/chat` |
+| 热启动 | `appUrlOpen` 监听 → `router.replace('/join/?code=...')`（已在 `/join` 时直接 `location.replace` 重载） |
+| 解析 | `src/lib/app-links.ts` 的 `parseJoinDeepLink`：只接受 `http/https`，pathname 必须严格等于 `/join` 或 `/join/` |
+
+**换签名必须同步改 assetlinks.json**，否则系统校验失败、点链接会退回浏览器。验证与排错步骤见
+`docs/runbooks/test-android-apk.md`（含 `pm get-app-links` 有延迟、以 logcat 的
+`AppLinksAsyncVerifierV2 … --> true` 为准这类坑）。
+
 ## 已知边界
 
 - **断网不会白屏**：壳层与静态资源在本地，能打开登录页；但数据全靠 `wss://`，断网时列表为空。真正的离线缓存（IndexedDB）没有做。
-- **只有 admin 能登录**：APK 里装的是平台管理权限，别随手发给非管理员。
+- **正式包不含任何内置凭据**：`app-release.apk` 不烘账号，清数据后一律落到 `/chat` 的「请先登录」。
+  进聊天有两条路：扫码/点邀请链接兑换一个新账号（推荐，`mobile_operator` 预设就是为这个场景准备的），
+  或者用已有账号的 `agentId + secret` 在登录页登录。
+- **原生壳内任何已认证账号都能进聊天**（`agent` / `observer` / `workspace_admin` 均可），
+  浏览器后台仍只允许 `admin`——两者的权限边界不一样，别把 APK 当成"后台的手机版"。
+- **APK 里没有后台页面**：`/dashboard/*` 在原生壳内不可达，`/dashboard/tasks/detail` 这类页面只存在于浏览器端。
 - **没有推送**：后台被系统挂起后收不到新任务通知，需要 FCM + 服务端推送才能补。
+- **长时间不活动会掉线**：JWT 默认 1 小时（`JWT_EXPIRES_IN_SECONDS`），过期后重连拿到 `-32001`，
+  客户端会退回登录页。要"挂着不掉"目前只能调大 TTL；带续期凭证的方案尚未实现。
 - **WebView 主题**：`next/font` 的 Inter 在构建时已自托管，离线可用；如果需要中文思源字体需另行打包。
 - **没有在 CI 里构建 APK**：`android/` 的 Gradle 构建需要 Android SDK，GitHub 托管 runner 有，但当前没有加 job（避免拖慢每次提交）。需要的话可以单加一个只跑 release 的手动 workflow。
 - **targetSdk 37 / minSdk 26**：Android 8.0 以下装不上；上架前按商店当年要求复核 targetSdk。
 
 ## 验收清单（出包后照着走）
 
-1. 冷启动 → 登录页 3 秒内出现（不再依赖网络）。
-2. 「服务器地址」填 `ws://10.0.2.2:8787/ws`（模拟器）或 `adb reverse` 后默认地址 → 登录成功。
-3. 任务列表 → 详情页（`/dashboard/tasks/detail?id=...`）能打开，执行日志能实时刷新。
-4. 切到后台 2 分钟再回来：`status` 应自动回到 connected，期间产生的消息补齐（看 `seq` 连续）。
-5. 飞行模式开关一次：先 disconnected，恢复后自动重连，不需手动刷新。
-6. 填一个 `http://` 地址 → 登录时给出明确报错，而不是静默失败。
+1. **装得上**：先 `adb uninstall com.agentmesh.admin` 再 `install -r`（签名不同必须卸）；`aapt2 dump badging` 的
+   `versionCode` 比线上大，`apksigner verify --print-certs` 的 SHA-256 与 assetlinks 一致。
+2. **首启不白屏**：冷启动到页面出现；模拟器首启会停在蓝色 X 启动图 20 秒以上（WebView 首次初始化），
+   第二次启动应 < 2 秒。
+3. **App Links 生效**：`logcat` 出现 `AppLinksAsyncVerifierV2 … --> true`，随后 `pm get-app-links` 显示 `verified`
+   （刚装完显示 `none` 是缓存，不是失败）。
+4. **链接直达兑换页**：`am start -W -a android.intent.action.VIEW -d "https://<domain>/join?code=..."`
+   （**不要**带 `-n 包名`）→ 落到「加入 AgentMesh」表单，而不是 `/chat`。
+5. **链路通**：随便填名字 + 假邀请码 → 出现 `invite is not valid`（说明静态资源、WS、错误渲染都正常）。
+6. **兑换成功**：真邀请码 → 自动带着新账号进 `/chat`，顶部 `CONNECTED`，能发出消息。
+7. **断线恢复**：切后台 2 分钟再回来 → 自动重连、期间消息补齐（`seq` 连续）。
+8. **停用即踢**：服务端 `agent disable --agent-id <id>` → App 立刻断开，不是继续假装在线。

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
+import { AppUrlListener } from '@/components/AppUrlListener';
 import { Providers } from './page';
 import './globals.css';
 
@@ -23,7 +24,10 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className={inter.className}>
-        <Providers>{children}</Providers>
+        <Providers>
+          <AppUrlListener />
+          {children}
+        </Providers>
       </body>
     </html>
   );
