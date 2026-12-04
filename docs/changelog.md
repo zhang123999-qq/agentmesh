@@ -26,6 +26,12 @@
 86400 推 `exp*1000` 远小于 `Number.MAX_SAFE_INTEGER`，无溢出。**诚实边界**：90 天窗口属于
 "闲置才到期"的滚动语义，本次只做配置与单测层面的验证，未做真实 90 天长跑。
 
+顺带修掉一个 CI 偶发（`agent-reset-secret.test.ts:184`，上一提交 `8096da9` 也是同一处红）：
+服务端的 upgrade 握手鉴权是异步的（`void #authenticateWithToken`），而该用例的 `openSocket(token)`
+在 `open` 事件后立刻发 `channel.list`，偶尔会在绑定落地前到达，被当作匿名调用回 `-32001`。
+真实 SDK 本来就是等 `welcome`（`client.ts#waitForWelcome`），现在测试 helper 也等同一个信号，
+不改任何断言、不加 `.skip`，连跑 10 次稳定通过。
+
 ## 2026-12-04 — 双端统一登录 + 后台重置密钥（1.2.1）
 
 **测试基线：1006**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /

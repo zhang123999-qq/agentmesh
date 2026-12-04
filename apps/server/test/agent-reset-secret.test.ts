@@ -31,6 +31,7 @@ const delay = (ms: number): Promise<void> =>
   });
 
 interface Frame {
+  type?: unknown;
   id?: unknown;
   result?: unknown;
   error?: { code: number; message: string; data?: Record<string, unknown> };
@@ -85,6 +86,21 @@ async function openSocket(app: FastifyInstance, token?: string): Promise<Socket>
     socket.once('open', () => resolve());
     socket.once('error', (err) => reject(err));
   });
+
+  // Upgrade-handshake auth is asynchronous on the server (`void
+  // #authenticateWithToken`), so a request sent before it lands is answered with
+  // `-32001` as an anonymous caller. The real SDK waits for `welcome` in exactly
+  // this situation (`client.ts#waitForWelcome`); do the same here instead of
+  // racing the binding — otherwise this file flakes on slower runners.
+  if (token !== undefined) {
+    const deadline = Date.now() + 3000;
+    while (!frames.some((frame) => frame.type === 'welcome')) {
+      if (Date.now() > deadline) {
+        throw new Error(`timed out waiting for welcome; frames: ${JSON.stringify(frames)}`);
+      }
+      await delay(5);
+    }
+  }
 
   const call = async (method: string, params: unknown): Promise<Frame> => {
     const id = `r${nextId++}`;
