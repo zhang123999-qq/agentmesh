@@ -14,6 +14,12 @@
 | [changelog.md](changelog.md) | 审计与修复批次、测试基线变化 |
 | [us-008-notes.md](us-008-notes.md) | US-008 验证记录与可直接合并的 prd notes |
 
+阶段审计存档：
+
+| 文档 | 内容 |
+| --- | --- |
+| [reports/release-1.2-invites-and-refresh.md](reports/release-1.2-invites-and-refresh.md) | 1.2 版收官验收：979 passed 基线、九包覆盖率、APK 校验（1.2 / code 3）、诚实边界 |
+
 操作手册与模板：
 
 | 文档 | 内容 |
@@ -33,11 +39,12 @@
 - [apps/server/README.md](../apps/server/README.md)
 - [apps/cli/README.md](../apps/cli/README.md)
 
-当前基线（2026-12-04）：**953 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
-protocol 152 / sdk 26 / store 78 / cli 34 / server 432 / web 59）；
+当前基线（2026-12-04）：**979 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
+protocol 152 / sdk 28 / store 85 / cli 34 / server 444 / web 64）；
 adapters 有 10 条历史 `skip`（真实 Docker/网络依赖，非本轮新增）。
-RPC **31/31**（含 `invite.*` 4 个与 `agent.disable`）。
-`npm audit --omit=dev --audit-level=high` 为 **0 vulnerabilities**。
+schema **v13**（`refresh_tokens`），RPC **32/32**（含 `invite.*` 4 个、`agent.disable`
+与 `agent.refresh`）。
+`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
 
 > 权威 `prd.json` 与提交链位于 qwenpaw 容器工作区；本地副本仓库是独立初始化的 git 历史，
 > 不能与容器仓库直接比 `git log`，只能按文件内容 hash 溯源（见 status.md「溯源说明」）。
