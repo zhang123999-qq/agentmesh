@@ -63,6 +63,8 @@ services:
       DB_PATH: /app/data/agentmesh.db
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://localhost}
+      # open (default) allows anonymous agent.register; invite-only closes it.
+      REGISTER_MODE: ${REGISTER_MODE:-open}
       # local = child_process (demo only); docker = one-shot container per task.
       SANDBOX_MODE: ${SANDBOX_MODE:-local}
       # Never point this at the raw socket: the proxy is the only allowed path.
