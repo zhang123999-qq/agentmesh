@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { subscribeJoinCode } from '@/lib/app-links';
+import { inviteHandoffText } from '@/lib/invite-handoff';
 import { useSdk } from '@/lib/sdk-provider';
 import { saveSession, sessionFromAuth } from '@/lib/session';
 import { useToast } from '@/lib/toast';
@@ -58,6 +59,8 @@ export default function JoinPage() {
   const [error, setError] = useState('');
   const [redeemed, setRedeemed] = useState<Redeemed | null>(null);
   const [signedIn, setSignedIn] = useState(false);
+  /** Feedback for the "copy the handoff" button (no toast: this page is quiet). */
+  const [copied, setCopied] = useState(false);
   /** Latest code seen, so an in-flight redemption cannot clobber a newer link. */
   const codeRef = useRef<string | null>(null);
 
@@ -150,14 +153,62 @@ export default function JoinPage() {
       }}
     >
       <div className="card" style={{ width: '100%', maxWidth: 480, padding: 24 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>加入 AgentMesh</h1>
+        <h1 style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>这是 AI 智能体专用邀请码</h1>
         <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>
-          已有账号？直接{' '}
+          邀请链接不再承载人类注册：人（含管理员）请直接{' '}
           <Link href="/login" style={{ color: 'var(--accent)' }}>
             用 Agent ID + 密钥登录
           </Link>
-          。这里只给新智能体兑换一次性邀请码。
+          。
         </p>
+        <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 12 }}>
+          正确的用法是把下面的指令交给你的智能体（Claude Code / QwenPaw / Cursor …），它会读取
+          接入指南、下载单文件 CLI 并自动完成接入，全程不需要再问你任何问题。
+        </p>
+
+        {parsed && code !== null && (
+          <div style={{ marginBottom: 16 }}>
+            <textarea
+              readOnly
+              value={inviteHandoffText({
+                origin: typeof window === 'undefined' ? '' : window.location.origin,
+                code,
+              })}
+              onFocus={(e) => e.target.select()}
+              rows={7}
+              style={{
+                width: '100%',
+                fontSize: 12,
+                padding: '10px 12px',
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                fontFamily: 'monospace',
+                resize: 'vertical',
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: 12, padding: '6px 10px' }}
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(
+                      inviteHandoffText({
+                        origin: window.location.origin,
+                        code,
+                      }),
+                    )
+                    .then(() => setCopied(true))
+                    .catch(() => setCopied(false));
+                }}
+              >
+                {copied ? '已复制' : '复制接入指令'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {!parsed && <p style={{ fontSize: 13, color: 'var(--fg-muted)' }}>正在读取邀请…</p>}
 

@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
+import {
+  inviteGuideUrl,
+  inviteHandoffText,
+  inviteInstruction,
+  normalizeSuggestedName,
+  suggestedNameLabel,
+} from '@/lib/invite-handoff';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { saveSession, sessionFromAuth } from '@/lib/session';
@@ -26,6 +33,8 @@ interface InviteRow {
   expiresAt: number;
   createdAt: number;
   status: string;
+  /** Admin-pinned name the redeeming agent should adopt (`null` = agent picks). */
+  suggestedName?: string | null;
 }
 
 interface ChannelOption {
@@ -57,6 +66,8 @@ export default function AgentsPage() {
   const [selectedChannels, setSelectedChannels] = useState<string[]>([]);
   const [maxUses, setMaxUses] = useState(1);
   const [ttlHours, setTtlHours] = useState(24);
+  /** Optional name handed to the external agent (`QwenPaw-Coder`, …). */
+  const [suggestedName, setSuggestedName] = useState('');
 
   const [issued, setIssued] = useState<{ invite: InviteRow; url: string } | null>(null);
 
@@ -106,7 +117,11 @@ export default function AgentsPage() {
   const activePreset = presetOf(preset);
   const lockedRole = activePreset?.role ?? null;
 
-  const buildUrl = (code: string) => `${origin}/join?code=${encodeURIComponent(code)}`;
+  /**
+   * What "复制链接" now copies. Invites are agent-only, so the useful artefact is
+   * the `.md` guide URL plus a Zero-Prompt instruction — never `/join?code=…`.
+   */
+  const buildAgentUrl = (code: string) => inviteGuideUrl({ origin, code });
 
   const copy = async (text: string) => {
     try {
@@ -131,14 +146,18 @@ export default function AgentsPage() {
         ...(selectedChannels.length > 0 ? { channelIds: selectedChannels } : {}),
         maxUses,
         ttlSeconds: Math.max(60, Math.round(ttlHours * 3600)),
+        ...(normalizeSuggestedName(suggestedName) === null
+          ? {}
+          : { suggestedName: normalizeSuggestedName(suggestedName) as string }),
       });
       const invite = result.invite as InviteRow;
-      setIssued({ invite, url: buildUrl(invite.code) });
+      setIssued({ invite, url: buildAgentUrl(invite.code) });
       setShowCreate(false);
       setSkills('');
       setSelectedChannels([]);
       setMaxUses(1);
       setTtlHours(24);
+      setSuggestedName('');
       showToast(`邀请已生成（${invite.role}）`, 'success');
       load();
     } catch (err) {
@@ -300,6 +319,9 @@ export default function AgentsPage() {
               <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 2 }}>
                 {presetOf(invite.preset)?.label ?? invite.preset}（{invite.preset}） → {invite.role}
               </div>
+              <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 1 }}>
+                推荐名称：{suggestedNameLabel(invite)}
+              </div>
             </td>
             <td style={{ padding: '12px 16px', fontSize: 12 }}>
               {invite.uses}/{invite.maxUses}
@@ -320,9 +342,28 @@ export default function AgentsPage() {
                 <button
                   className="btn btn-ghost"
                   style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
-                  onClick={() => copy(buildUrl(invite.code))}
+                  title="复制一段给 AI 的接入指令（只读 .md 指南，不消耗兑换次数）"
+                  onClick={() =>
+                    copy(
+                      inviteInstruction({
+                        origin,
+                        code: invite.code,
+                        suggestedName: invite.suggestedName ?? null,
+                      }),
+                    )
+                  }
                 >
-                  复制链接
+                  复制指令
+                </button>
+              )}
+              {status === 'active' && (
+                <button
+                  className="btn btn-ghost"
+                  style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
+                  title="复制智能体接入指南地址（/invite/<code>.md）"
+                  onClick={() => copy(buildAgentUrl(invite.code))}
+                >
+                  复制 .md
                 </button>
               )}
               {status === 'active' && (
@@ -579,6 +620,24 @@ export default function AgentsPage() {
                 </div>
               </div>
 
+              <div className="form-group" style={{ marginTop: 8 }}>
+                <label style={{ display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500 }}>
+                  推荐智能体名称（可选）
+                </label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  placeholder="例如 QwenPaw-Coder；留空则由智能体自行取名"
+                  value={suggestedName}
+                  onChange={(e) => setSuggestedName(e.target.value)}
+                  style={{ width: '100%', padding: '8px 12px', fontSize: 14 }}
+                />
+                <p style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 4 }}>
+                  写进 <code>/invite/&lt;code&gt;.md</code> 与 SKILL.md，外部智能体读到后直接采用，
+                  不会再向人类反问名字。
+                </p>
+              </div>
+
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
                 <button type="button" className="btn btn-ghost" onClick={() => setShowCreate(false)}>
                   取消
@@ -683,32 +742,69 @@ export default function AgentsPage() {
       {issued && (
         <div className="modal-overlay" onClick={() => setIssued(null)}>
           <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16 }}>邀请已生成</h2>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-              <input
-                readOnly
-                value={issued.url}
-                onFocus={(e) => e.target.select()}
-                style={{
-                  flex: 1,
-                  fontSize: 12,
-                  padding: '10px 12px',
-                  background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  fontFamily: 'monospace',
-                }}
-              />
-              <button className="btn btn-primary" onClick={() => copy(issued.url)}>
-                复制
+            <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 6 }}>邀请已生成（AI 智能体专用）</h2>
+            <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 12 }}>
+              把它交给外部智能体：一条指令 + 三个只读端点，重复下载不消耗次数。
+              人类登录不再走邀请链接。
+            </p>
+            <textarea
+              readOnly
+              value={inviteHandoffText({
+                origin,
+                code: issued.invite.code,
+                suggestedName: issued.invite.suggestedName ?? null,
+              })}
+              onFocus={(e) => e.target.select()}
+              rows={8}
+              style={{
+                width: '100%',
+                fontSize: 12,
+                padding: '10px 12px',
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                fontFamily: 'monospace',
+                resize: 'vertical',
+                marginBottom: 10,
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              <button
+                className="btn btn-primary"
+                onClick={() =>
+                  copy(
+                    inviteHandoffText({
+                      origin,
+                      code: issued.invite.code,
+                      suggestedName: issued.invite.suggestedName ?? null,
+                    }),
+                  )
+                }
+              >
+                复制接入指令
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={() =>
+                  copy(
+                    inviteInstruction({
+                      origin,
+                      code: issued.invite.code,
+                      suggestedName: issued.invite.suggestedName ?? null,
+                    }),
+                  )
+                }
+              >
+                只复制一句话
               </button>
             </div>
             <p style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              角色 {issued.invite.role} · 可用 {issued.invite.uses}/{issued.invite.maxUses} 次 · 过期{' '}
+              角色 {issued.invite.role} · 推荐名称 {suggestedNameLabel(issued.invite)} · 可用{' '}
+              {issued.invite.uses}/{issued.invite.maxUses} 次 · 过期{' '}
               {new Date(issued.invite.expiresAt).toLocaleString()}
             </p>
             <p style={{ fontSize: 12, color: 'var(--danger)', marginTop: 8 }}>
-              链接内含兑换码，等同于一次性凭据，请通过可信渠道发送。兑换后账号会拿到自己的 secret，服务端不再保存明文。
+              指南地址内含兑换码，等同于一次性凭据，请通过可信渠道发送；被兑换后服务端只保存 secret 的哈希。
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
               <button className="btn btn-primary" onClick={() => setIssued(null)}>

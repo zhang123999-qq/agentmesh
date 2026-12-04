@@ -1,25 +1,42 @@
-import { JsonRpcErrorCode, ProtocolError } from '@agentmesh/protocol';
+import { JsonRpcErrorCode, ProtocolError, type InviteView } from '@agentmesh/protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Logger } from 'pino';
 
 import type { InvitesService } from '../modules/invites.js';
-import { FALLBACK_INVITE_GUIDE, loadInviteGuideTemplate, renderInviteGuide } from './invite-guide.js';
+import {
+  FALLBACK_INVITE_GUIDE,
+  loadInviteGuideTemplate,
+  renderInviteGuide,
+  type InviteGuideValues,
+} from './invite-guide.js';
+import { loadStandaloneCli } from './invite-cli.js';
 import { loadListenerScript } from './invite-listener.js';
+import {
+  FALLBACK_INVITE_SKILL,
+  loadInviteSkillTemplate,
+  renderInviteSkill,
+} from './invite-skill.js';
 
 /**
- * P3 self-service invite endpoints, meant to sit behind the `/invite/` proxy
- * rule:
+ * Self-service invite endpoints, meant to sit behind the `/invite/` proxy rule.
  *
- * - `GET  /invite/<code>.md` — read-only, never spends a seat; returns the
- *   rendering of `docs/templates/invite-agent-guide.md` for that code.
- * - `GET  /invite/<code>/agentmesh-listener.mjs` — read-only, never spends a
- *   seat; returns the zero-dependency listener script as `text/javascript`, so
- *   an agent can `curl` it and run it without cloning the repo.
- * - `POST /invite/<code>`    — atomic redemption (`application/json` only),
- *   returns the credentials once, exactly like `invite.redeem` over WS.
+ * Invites are **agent-only** since v15: a human logs in with `Agent ID + Secret`
+ * on the web/APK, and an invite exists solely to let an external AI bootstrap
+ * itself. Everything an agent needs is therefore served from here, read-only:
  *
- * The routes exist so an agent holding nothing but a URL can bootstrap itself
- * with `curl`; the JSON-RPC path stays available and shares the same seat.
+ * - `GET  /invite/<code>.md` — the zero-prompt onboarding guide.
+ * - `GET  /invite/<code>/SKILL.md` — the Agent Skills package (YAML frontmatter
+ *   + role/skills/协作规范) to drop into `skills/agentmesh/SKILL.md`.
+ * - `GET  /invite/<code>/agentmesh.mjs` — the single-file CLI (join / listen /
+ *   send / channels / history / task …), no `node_modules` needed.
+ * - `GET  /invite/<code>/agentmesh-listener.mjs` — legacy listener, kept as a
+ *   working alias so links already handed out keep functioning.
+ * - `POST /invite/<code>` — atomic redemption (`application/json`), the only
+ *   route that spends a seat.
+ *
+ * The three GETs use `invites.peek()`: unknown / expired / revoked / exhausted
+ * codes all answer one uniform `404 {"reason":"invite_invalid"}` and every
+ * response is `no-store` + `noindex`.
  */
 export interface InviteHttpOptions {
   readonly invites: InvitesService;
@@ -37,6 +54,10 @@ export interface InviteHttpOptions {
   readonly guideTemplate?: string;
   /** Test seam: serve this script instead of reading it from disk. */
   readonly listenerScript?: string;
+  /** Test seam: render this SKILL.md template instead of reading it from disk. */
+  readonly skillTemplate?: string;
+  /** Test seam: serve this CLI bundle instead of reading the build artifact. */
+  readonly standaloneCli?: string;
 }
 
 /** Invite codes are base64url (18 random bytes); anything else cannot exist. */
@@ -151,6 +172,27 @@ export function registerInviteHttpRoutes(
     });
   }
   const guideTemplate = template ?? FALLBACK_INVITE_GUIDE;
+  const skillTemplate = options.skillTemplate ?? loadInviteSkillTemplate() ?? FALLBACK_INVITE_SKILL;
+
+  /** Everything both markdown documents need; one source of truth per request. */
+  const guideValues = (
+    request: FastifyRequest,
+    code: string,
+    invite: InviteView,
+  ): InviteGuideValues => {
+    const { origin, wsUrl } = resolveEndpoints(request, options.wsPath, options.publicOrigin);
+    return {
+      origin,
+      wsUrl,
+      code,
+      preset: invite.preset,
+      role: invite.role,
+      expiresAt: new Date(invite.expiresAt).toISOString(),
+      channelIds: invite.channelIds,
+      skills: invite.skills,
+      suggestedName: invite.suggestedName,
+    };
+  };
 
   app.get('/invite/:code.md', async (request, reply) => {
     reply.header('cache-control', 'no-store');
@@ -164,19 +206,48 @@ export function registerInviteHttpRoutes(
       return reply.code(404).send({ reason: 'invite_invalid' });
     }
 
-    const { origin, wsUrl } = resolveEndpoints(request, options.wsPath, options.publicOrigin);
-    const markdown = renderInviteGuide(guideTemplate, {
-      origin,
-      wsUrl,
-      code,
-      preset: invite.preset,
-      role: invite.role,
-      expiresAt: new Date(invite.expiresAt).toISOString(),
-      channelIds: invite.channelIds,
-    });
+    const markdown = renderInviteGuide(guideTemplate, guideValues(request, code, invite));
 
     reply.header('content-type', 'text/markdown; charset=utf-8');
     return reply.code(200).send(markdown);
+  });
+
+  app.get('/invite/:code/SKILL.md', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    reply.header('x-robots-tag', 'noindex, nofollow');
+
+    const code = readCode(request.params);
+    const invite = code === undefined ? undefined : options.invites.peek(code);
+    if (code === undefined || invite === undefined) {
+      return reply.code(404).send({ reason: 'invite_invalid' });
+    }
+
+    const markdown = renderInviteSkill(skillTemplate, guideValues(request, code, invite));
+    reply.header('content-type', 'text/markdown; charset=utf-8');
+    return reply.code(200).send(markdown);
+  });
+
+  app.get('/invite/:code/agentmesh.mjs', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    reply.header('x-robots-tag', 'noindex, nofollow');
+
+    const code = readCode(request.params);
+    // Only a spendable seat may fetch the tool, same rule as the guide.
+    if (code === undefined || options.invites.peek(code) === undefined) {
+      return reply.code(404).send({ reason: 'invite_invalid' });
+    }
+
+    const script = options.standaloneCli ?? loadStandaloneCli();
+    if (script === undefined || script.length === 0) {
+      options.logger?.error({
+        msg: 'invite.cli.script_missing',
+        hint: 'run `node scripts/build-standalone-cli.mjs`; expects dist/http/agentmesh-cli.mjs',
+      });
+      return reply.code(500).send({ reason: 'cli_unavailable' });
+    }
+
+    reply.header('content-type', 'text/javascript; charset=utf-8');
+    return reply.code(200).send(script);
   });
 
   app.get('/invite/:code/agentmesh-listener.mjs', async (request, reply) => {

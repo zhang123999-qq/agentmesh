@@ -14,6 +14,12 @@ const assets = [
     to: 'apps/server/dist/http/invite-agent-guide.md',
   },
   {
+    // Served by `GET /invite/<code>/SKILL.md`: the Agent Skills package an
+    // external model drops into `skills/agentmesh/SKILL.md`.
+    from: 'docs/templates/invite-agent-skill.md',
+    to: 'apps/server/dist/http/invite-agent-skill.md',
+  },
+  {
     // Served verbatim by `GET /invite/<code>/agentmesh-listener.mjs`; the
     // integration test runs this exact file through `node`.
     from: 'apps/server/assets/agentmesh-listener.mjs',

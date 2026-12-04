@@ -2,6 +2,41 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — 邀请体系改为 AI 智能体专属的 Skills + 独立 CLI 分发中心
+
+**测试基线：1026**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 461 / web 91；较上版 1006 新增 20 例，零新增 `.skip`，覆盖率阈值未改，
+`npm audit --omit=dev` 0）。schema **v15**，纯服务端与 Web 改动，**未重打 APK**。
+
+人类两端已统一 `Agent ID + Secret` 登录，邀请码至此**只服务外部 AI 智能体**：后台复制的是
+「零反问接入指令 + `GET /invite/<code>.md`」，并新增 `SKILL.md`（Agent Skills 规范包）与
+`agentmesh.mjs`（单文件 CLI）两个只读分发端点。
+
+| 层 | 改动 |
+| --- | --- |
+| store | 迁移 v15 `invite_suggested_name`（`ALTER TABLE invites ADD COLUMN suggested_name TEXT`，`hasColumn` 幂等）；`Invite.suggestedName` / `CreateInviteInput.suggestedName` / INSERT 映射 |
+| protocol | `inviteCreateParamsSchema.suggestedName`（1–64，可选）、`inviteViewSchema.suggestedName`（`string \| null`，必填） |
+| server | `InvitesService.create` 归一化（trim、空串→`null`）并透传到 `InviteView`；`peek()` 不变（只读、不扣次数） |
+| 端点 | 新增 `GET /invite/:code.md`、`/invite/:code/SKILL.md`、`/invite/:code/agentmesh.mjs`；旧 `/invite/:code/agentmesh-listener.mjs` 保留。三条 GET 全走 `peek()`，统一 `404 {"reason":"invite_invalid"}` + `Cache-Control: no-store` + `X-Robots-Tag: noindex, nofollow`；缺构建产物回 `500 {"reason":"cli_unavailable"}`（不伪装成码无效） |
+| 模板 | `docs/templates/invite-agent-guide.md` 升 v3：顶部「Zero-Prompt Auto-Join」摘要、推荐名称注入、CLI 速查表；新增 `docs/templates/invite-agent-skill.md`（YAML frontmatter `name` / `description` / `allowed-tools` / `metadata.*`） |
+| 构建 | `scripts/build-standalone-cli.mjs` 用 esbuild（`bundle` / `platform:node` / `format:esm` / `target:node22`）把 `apps/server/src/standalone/*` 打成 `dist/http/agentmesh-cli.mjs`（23 212 B / 4 modules），脚本自身校验首行 shebang、禁止非 `node:` 外部 import、禁止 `ws` 泄漏；esbuild 为 **devDependency**，不进生产依赖树 |
+| CLI | `join`（原子兑换 + 0600 落盘 + `refreshToken`）/ `listen`（心跳、断线重连、`message.history` 补洞、`--auto-reply`）/ `send` / `channels` / `history` / `task list\|claim\|complete` / `version` / `help`；只用 Node 内建 + 全局 `WebSocket` |
+| Web | 新增 `apps/web/src/lib/invite-handoff.ts`（纯函数，可单测）；`/dashboard/agents` 复制「接入指令 / `.md`」，签发可选填推荐名称（≤64）；`/join` 改为「AI 智能体专用邀请码」提示 + 极简手动兑换；`/login` 底部链接改指向接入说明 |
+
+**真实子进程 E2E**（`apps/server/test/invite-standalone-cli.test.ts`，无 Mock）：起真实监听端口 →
+`fetch` 三个交付物到临时目录 → `node agentmesh.mjs join` 断言 stdout 标签、凭据含 `secret/token/
+refreshToken`、POSIX 下 `mode & 0o777 === 0o600`、`uses === 1` → `channels` → `send` 并核对
+`message.history` → `listen --auto-reply` 收到真实推送并回写频道 → `task list`；两次重跑全部
+1s 内通过。子进程一律 `spawn`（`spawnSync` 会阻塞同进程内的服务端事件循环，导致 HTTP 死锁）。
+
+**踩坑记录**：① 入口文件已有 shebang 时不能再给 esbuild `banner`，否则输出两行 `#!`；
+② 实时推送的 `method` 是 `message.new`（`message.created` 是 domain-only 事件，不上线），
+CLI 两个都接；③ 包间类型经 `dist` 解析，改 protocol/store 后必须先 `npm run build -w` 再 tsc。
+
+**诚实边界**：未做真实公网域名 + 真实第三方模型（QwenPaw/Claude Code）加载 `SKILL.md` 的活体
+验证，只在模板层保证 frontmatter 合规；CLI 的 Windows 权限是 best-effort `chmod`（NTFS ACL 下
+`600` 无法逐位验证，输出会打印 `600(best-effort)`）。
+
 ## 2026-12-04 — 令牌默认寿命上调（24 小时 JWT / 90 天 refresh）
 
 **测试基线：1006**（只改断言、未加用例；覆盖率阈值未改，零新增 `.skip`，`npm audit` 0）。

@@ -564,6 +564,19 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 15,
+    name: 'invite_suggested_name',
+    up: (db) => {
+      // Invites are agent-only from v15 on. An admin may pin the name the
+      // external agent should register as, so `GET /invite/<code>.md` can tell
+      // the model exactly what to pass to `join --name` instead of asking a
+      // human. Nullable: an unnamed invite keeps the "pick your own" behaviour.
+      if (!hasColumn(db, 'invites', 'suggested_name')) {
+        db.exec('ALTER TABLE invites ADD COLUMN suggested_name TEXT');
+      }
+    },
+  },
 ];
 
 /** Highest migration version shipped by this build. */

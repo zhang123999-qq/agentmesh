@@ -129,6 +129,8 @@ interface InviteView {
   maxUses: number;
   uses: number;
   status: string;
+  /** Agent-only hint: the name the served guide/SKILL.md tells the agent to take. */
+  suggestedName: string | null;
 }
 
 interface Credentials {
@@ -166,6 +168,50 @@ describe('invite.create', () => {
     expect(invite.channelIds).toEqual([h.channel.id]);
     expect(invite.maxUses).toBe(1);
     expect(invite.status).toBe('active');
+    // Agent-only invites start with no pinned name.
+    expect(invite.suggestedName).toBeNull();
+  });
+
+  it('carries an optional suggested name, and keeps it out of redemption', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const { invite } = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'coder', suggestedName: '  QwenPaw-Coder  ', channelIds: [h.channel.id] },
+        adminCtx(admin.agentId),
+      ),
+    );
+    expect(invite.suggestedName).toBe('QwenPaw-Coder');
+
+    // `list` and `peek` must expose it too: the guide is rendered from `peek`.
+    expect(h.invites.list()[0]?.suggestedName).toBe('QwenPaw-Coder');
+    expect(h.invites.peek(invite.code)?.suggestedName).toBe('QwenPaw-Coder');
+
+    // The suggestion is advisory: redeeming with another name still succeeds,
+    // otherwise a reused suggestion would turn into a failed redemption.
+    const redeemed = await h.call(
+      METHODS.invite.redeem,
+      { code: invite.code, name: 'totally-different' },
+    );
+    expect(redeemed.response?.error).toBeUndefined();
+    expect(h.invites.list()[0]?.uses).toBe(1);
+  });
+
+  it('treats a blank suggested name as absent', async () => {
+    const h = makeHarness();
+    const admin = h.accounts.seedAdmin({ name: 'root' });
+
+    const { invite } = resultOf<{ invite: InviteView }>(
+      await h.call(
+        METHODS.invite.create,
+        { preset: 'qa', suggestedName: '   ', channelIds: [h.channel.id] },
+        adminCtx(admin.agentId),
+      ),
+    );
+
+    expect(invite.suggestedName).toBeNull();
   });
 
   it('refuses to mint a platform admin invite', async () => {

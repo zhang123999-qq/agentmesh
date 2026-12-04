@@ -26,6 +26,13 @@ export interface Invite {
   createdAt: number;
   revokedAt: number | null;
   lastRedeemedAt: number | null;
+  /**
+   * Name the admin suggests the redeeming agent should use, or `null` when the
+   * invite leaves naming to the agent. Never enforced on `redeem` — accounts
+   * still have unique names, and a suggestion that is already taken must not
+   * turn into a failed redemption.
+   */
+  suggestedName: string | null;
 }
 
 interface InviteRow {
@@ -43,6 +50,7 @@ interface InviteRow {
   created_at: number;
   revoked_at: number | null;
   last_redeemed_at: number | null;
+  suggested_name: string | null;
 }
 
 function mapInvite(row: InviteRow): Invite {
@@ -61,6 +69,7 @@ function mapInvite(row: InviteRow): Invite {
     createdAt: row.created_at,
     revokedAt: row.revoked_at ?? null,
     lastRedeemedAt: row.last_redeemed_at ?? null,
+    suggestedName: row.suggested_name ?? null,
   };
 }
 
@@ -76,6 +85,7 @@ export interface CreateInviteInput {
   expiresAt: number;
   createdBy: string;
   createdAt?: number;
+  suggestedName?: string | null;
 }
 
 export class InvitesDao {
@@ -97,16 +107,18 @@ export class InvitesDao {
       created_at: input.createdAt ?? Date.now(),
       revoked_at: null,
       last_redeemed_at: null,
+      suggested_name: input.suggestedName ?? null,
     };
     this.db
       .prepare(
         `INSERT INTO invites
            (id, code, workspace_id, role, preset, skills, channel_ids, max_uses,
-            uses, expires_at, created_by, created_at, revoked_at, last_redeemed_at)
+            uses, expires_at, created_by, created_at, revoked_at, last_redeemed_at,
+            suggested_name)
          VALUES
            (@id, @code, @workspace_id, @role, @preset, @skills, @channel_ids,
             @max_uses, @uses, @expires_at, @created_by, @created_at,
-            @revoked_at, @last_redeemed_at)`,
+            @revoked_at, @last_redeemed_at, @suggested_name)`,
       )
       .run(row);
     return mapInvite(row);

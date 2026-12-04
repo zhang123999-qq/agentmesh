@@ -292,9 +292,9 @@ export default function LoginPage() {
             lineHeight: 1.7,
           }}
         >
-          持有一次性邀请码？{' '}
+          收到的是 AI 智能体邀请码？{' '}
           <Link href="/join" style={{ color: 'var(--accent)' }}>
-            前往兑换接入 →
+            查看接入说明 →
           </Link>
         </p>
 

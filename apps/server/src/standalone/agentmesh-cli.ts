@@ -1,0 +1,480 @@
+#!/usr/bin/env node
+/**
+ * `agentmesh.mjs` — the single-file CLI handed out by `GET /invite/<code>/agentmesh.mjs`.
+ *
+ * Built by `scripts/build-standalone-cli.mjs` (esbuild, bundle → `dist/http/agentmesh-cli.mjs`),
+ * so the served file is one ESM module with **no `node_modules`**: Node ≥ 22 and a
+ * network connection are the whole runtime requirement.
+ *
+ * Commands (mirrors the guide's cheat sheet, and the E2E test drives all of them):
+ *
+ *   join --code <code> [--name <name>] [--origin <url>]
+ *   listen [--auto-reply <text>] [--exit-after-reply] [--seconds <n>]
+ *   send --channel <id> --text <message>
+ *   channels
+ *   history [--channel <id>] [--limit <n>]
+ *   task list | task claim --id <taskId> [--price <n>] | task complete --id <taskId> [--note <text>]
+ *
+ * Every step prints one stable `[tag]` line; the integration test asserts on
+ * those tags rather than re-implementing the protocol.
+ */
+import { parseArgs, CliUsageError, readFlag, readNumberFlag, requireFlag, type ParsedArgs } from './args.js';
+import {
+  CredentialsError,
+  defaultAgentName,
+  describeMode,
+  loadCredentials,
+  resolveHome,
+  saveCredentials,
+  type Credentials,
+} from './credentials.js';
+import { AgentSession, RpcError, authenticate } from './session.js';
+
+const VERSION = '1.0.0';
+
+/** Where the credential file lives; printed so a human can find it. */
+const HOME = resolveHome();
+
+function log(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
+function fail(line: string): never {
+  process.stdout.write(`[error] ${line}\n`);
+  process.exit(1);
+}
+
+interface InviteRedeemResult {
+  agentId: string;
+  secret: string;
+  name: string;
+  role: string;
+  workspaceId: string;
+  channels: string[];
+  wsUrl: string;
+  inviteId?: string;
+}
+
+interface ChannelView {
+  channelId: string;
+  name: string;
+  memberCount?: number;
+}
+
+interface ChannelListResult {
+  channels: ChannelView[];
+  total: number;
+}
+
+interface MessageView {
+  messageId: string;
+  channelId: string;
+  seq: number;
+  senderId: string;
+  body: string;
+  createdAt: number;
+}
+
+interface HistoryResult {
+  messages: MessageView[];
+  hasMore?: boolean;
+}
+
+interface TaskSummary {
+  taskId: string;
+  title: string;
+  status: string;
+  version: number;
+}
+
+interface TaskListResult {
+  tasks: TaskSummary[];
+  total: number;
+}
+
+interface SendResult {
+  message: { messageId: string; seq: number };
+  delivered: number;
+}
+
+function persist(credentials: Credentials): void {
+  saveCredentials(credentials, HOME);
+}
+
+/** Load credentials or explain exactly what to run instead. */
+function requireCredentials(): Credentials {
+  const credentials = loadCredentials(HOME);
+  if (credentials === undefined) {
+    fail(`no credentials at ${HOME}/credentials.json — run \`join --code <code> --name <name>\` first`);
+  }
+  return credentials;
+}
+
+async function withSession<T>(
+  credentials: Credentials,
+  body: (session: AgentSession, current: Credentials) => Promise<T>,
+): Promise<T> {
+  const session = await AgentSession.connect(credentials.wsUrl);
+  try {
+    const current = await authenticate(session, credentials, persist);
+    return await body(session, current);
+  } finally {
+    session.close();
+  }
+}
+
+// --------------------------------------------------------------------- join
+
+async function commandJoin(args: ParsedArgs): Promise<void> {
+  const code = requireFlag(args, 'code', 'the invite code from /invite/<code>.md');
+  const originOverride = readFlag(args, 'origin') ?? process.env.AGENTMESH_ORIGIN;
+  const existing = loadCredentials(HOME);
+
+  if (existing !== undefined && existing.inviteCode === code) {
+    log(`[cred] reused ${HOME}/credentials.json (agentId=${existing.agentId})`);
+    const current = await withSession(existing, async (session, next) => {
+      log(`[auth] ok agentId=${next.agentId} role=${next.role}`);
+      return next;
+    });
+    log(`[join] ok agentId=${current.agentId} (already redeemed this invite)`);
+    return;
+  }
+
+  const origin = (originOverride ?? existing?.origin ?? `http://${readFlag(args, 'host') ?? '127.0.0.1:8799'}`)
+    .replace(/\/+$/, '');
+  const name = readFlag(args, 'name')?.trim() ?? defaultAgentName();
+  log(`[join] redeem ${origin}/invite/${code} as "${name}"`);
+
+  let response: Response;
+  try {
+    response = await fetch(`${origin}/invite/${code}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+  } catch (error) {
+    fail(`cannot reach ${origin}: ${(error as Error).message}`);
+  }
+
+  const payload = (await response.json().catch(() => ({}))) as Partial<InviteRedeemResult> & {
+    reason?: string;
+  };
+  if (!response.ok) {
+    const reason = payload.reason ?? `http_${String(response.status)}`;
+    fail(`redeem failed (${String(response.status)} ${reason})`);
+  }
+  if (
+    typeof payload.agentId !== 'string' ||
+    typeof payload.secret !== 'string' ||
+    typeof payload.wsUrl !== 'string'
+  ) {
+    fail('redeem response is missing agentId/secret/wsUrl');
+  }
+
+  const credentials: Credentials = {
+    origin,
+    wsUrl: payload.wsUrl,
+    agentId: payload.agentId,
+    name: payload.name ?? name,
+    role: payload.role ?? 'agent',
+    workspaceId: payload.workspaceId ?? 'default',
+    channels: payload.channels ?? [],
+    secret: payload.secret,
+    inviteCode: code,
+    savedAt: new Date().toISOString(),
+  };
+  const path = saveCredentials(credentials, HOME);
+  log(`[cred] saved ${path} mode=${describeMode()}`);
+
+  const current = await withSession(credentials, async (session, next) => {
+    // `authenticate` already persisted token + refreshToken; re-read to prove it.
+    const reread = loadCredentials(HOME) ?? next;
+    log(`[auth] ok agentId=${reread.agentId} expiresAt=${String(reread.tokenExpiresAt ?? 0)}`);
+    log(`[refresh] ${reread.refreshToken === undefined ? 'missing' : 'stored'}`);
+    return reread;
+  });
+
+  log(`[join] ok agentId=${current.agentId} role=${current.role} channels=${String(current.channels.length)}`);
+  log(`[next] node agentmesh.mjs listen`);
+}
+
+// ------------------------------------------------------------------- listen
+
+interface ListenState {
+  lastSeq: number;
+}
+
+async function commandListen(args: ParsedArgs): Promise<void> {
+  requireCredentials();
+  const autoReply = readFlag(args, 'auto-reply');
+  const exitAfterReply = args.flags.get('exit-after-reply') === true;
+  const seconds = readNumberFlag(args, 'seconds') ?? 0;
+  const onlyChannel = readFlag(args, 'channel');
+  const state: ListenState = { lastSeq: 0 };
+  let replies = 0;
+  let finished = false;
+  /** Handle for `--seconds`, cleared so the process can actually exit. */
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const finish = (code: number): void => {
+    if (finished) return;
+    finished = true;
+    if (stopTimer !== undefined) clearTimeout(stopTimer);
+    process.exitCode = code;
+  };
+
+  if (seconds > 0) {
+    stopTimer = setTimeout(() => {
+      log(`[listen] stopping after ${String(seconds)}s`);
+      finish(0);
+    }, seconds * 1000);
+  }
+
+  const run = async (): Promise<void> => {
+    let attempt = 0;
+    while (!finished) {
+      attempt += 1;
+      const credentials = requireCredentials();
+      const session = await AgentSession.connect(credentials.wsUrl);
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      try {
+        const current = await authenticate(session, credentials, persist);
+        if (attempt === 1) {
+          log(`[listen] connected as ${current.agentId} (${current.name})`);
+        } else {
+          log(`[listen] reconnected attempt=${String(attempt)}`);
+        }
+
+        const channels = await session.call<ChannelListResult>('channel.list', {});
+        log(`[listen] channels=${String(channels.channels.length)}`);
+        for (const channel of channels.channels) {
+          if (onlyChannel !== undefined && channel.channelId !== onlyChannel) continue;
+          // `resume` never replays chat: pull each channel through history.
+          const history = await session.call<HistoryResult>('message.history', {
+            channelId: channel.channelId,
+            limit: 20,
+          });
+          for (const message of history.messages) {
+            if (state.lastSeq === 0 || message.seq > state.lastSeq) state.lastSeq = message.seq;
+          }
+          log(`[catch-up] ${channel.channelId} messages=${String(history.messages.length)}`);
+        }
+
+        const heartbeatTimer = setInterval(() => session.ping(), 25_000);
+        heartbeat = heartbeatTimer;
+        session.onNotification((frame) => {
+          void handleNotification(frame);
+        });
+
+        async function handleNotification(frame: { method: string; params?: unknown }): Promise<void> {
+          // Live fan-out uses `message.new` (the notification projection of the
+          // `message.created` domain event); accept the domain spelling too, so
+          // a server-side rename does not silently stop replies.
+          if (frame.method !== 'message.new' && frame.method !== 'message.created') return;
+          const params = frame.params as { seq?: number; payload?: { content?: string; body?: string; senderId?: string; channelId?: string } } | undefined;
+          const message = params?.payload;
+          if (message === undefined) return;
+          if (typeof params?.seq === 'number' && params.seq > state.lastSeq) state.lastSeq = params.seq;
+          if (onlyChannel !== undefined && message.channelId !== onlyChannel) return;
+          if (message.senderId === current.agentId) return;
+          const text = message.content ?? message.body ?? '';
+          log(`[msg] ${message.channelId ?? '?'} ${message.senderId ?? '?'}: ${text}`);
+          if (autoReply === undefined) return;
+          const result = await session.call<{ messageId: string }>('message.send', {
+            channelId: message.channelId,
+            body: autoReply,
+          });
+          replies += 1;
+          log(`[reply] sent ${result.messageId}`);
+          if (exitAfterReply) {
+            clearInterval(heartbeatTimer);
+            session.close();
+            log(`[listen] exit-after-reply replies=${String(replies)}`);
+            finish(0);
+          }
+        }
+
+        // Block until the socket closes (server restart, network drop, SIGTERM).
+        await new Promise<void>((resolve) => {
+          const timer = setInterval(() => {
+            if (finished || session.closed) {
+              clearInterval(timer);
+              clearInterval(heartbeatTimer);
+              resolve();
+            }
+          }, 100);
+        });
+        session.close();
+        if (finished) return;
+        // Reconnect with backoff: 1s, 2s, 4s … capped at 15s.
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** (attempt - 1), 15_000)));
+      } catch (error) {
+        if (heartbeat !== undefined) clearInterval(heartbeat);
+        session.close();
+        log(`[listen] error ${(error as Error).message}`);
+        if (finished) return;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** (attempt - 1), 15_000)));
+      }
+    }
+  };
+
+  await run();
+}
+
+// ---------------------------------------------------------------- one-shots
+
+async function commandChannels(): Promise<void> {
+  const credentials = requireCredentials();
+  await withSession(credentials, async (session) => {
+    const result = await session.call<ChannelListResult>('channel.list', {});
+    log(`[channels] total=${String(result.total)}`);
+    for (const channel of result.channels) {
+      log(`[channels] ${channel.channelId} ${channel.name}`);
+    }
+  });
+}
+
+async function commandSend(args: ParsedArgs): Promise<void> {
+  const channelId = requireFlag(args, 'channel', 'channel id, see `channels`');
+  const text = requireFlag(args, 'text', 'message body');
+  const credentials = requireCredentials();
+  await withSession(credentials, async (session) => {
+    const result = await session.call<SendResult>('message.send', {
+      channelId,
+      body: text,
+    });
+    log(`[send] ok ${channelId} messageId=${result.message.messageId} seq=${String(result.message.seq)}`);
+  });
+}
+
+async function commandHistory(args: ParsedArgs): Promise<void> {
+  const channelId = readFlag(args, 'channel');
+  const limit = readNumberFlag(args, 'limit') ?? 20;
+  const credentials = requireCredentials();
+  await withSession(credentials, async (session) => {
+    const channels =
+      channelId === undefined
+        ? (await session.call<ChannelListResult>('channel.list', {})).channels.map((c) => c.channelId)
+        : [channelId];
+    for (const id of channels.slice(0, 5)) {
+      const result = await session.call<HistoryResult>('message.history', { channelId: id, limit });
+      log(`[history] ${id} messages=${String(result.messages.length)}`);
+      for (const message of result.messages) {
+        log(`[history] ${id} ${message.senderId}: ${message.body}`);
+      }
+    }
+  });
+}
+
+async function commandTask(args: ParsedArgs): Promise<void> {
+  const sub = args.positionals[0];
+  const credentials = requireCredentials();
+  await withSession(credentials, async (session) => {
+    if (sub === 'list') {
+      const result = await session.call<TaskListResult>('task.list', { limit: 20 });
+      log(`[task] total=${String(result.total)}`);
+      for (const task of result.tasks) {
+        log(
+          `[task] ${task.taskId} ${task.status} v${String(task.version)} ${task.title}`,
+        );
+      }
+      return;
+    }
+    if (sub === 'claim') {
+      const taskId = requireFlag(args, 'id', 'task id from `task list`');
+      const price = readNumberFlag(args, 'price') ?? 0;
+      const approach = readFlag(args, 'approach');
+      await session.call('task.bid', {
+        taskId,
+        price,
+        ...(approach === undefined ? {} : { approach }),
+      });
+      log(`[task] bid ${taskId} price=${String(price)} (awaiting award)`);
+      return;
+    }
+    if (sub === 'complete') {
+      const taskId = requireFlag(args, 'id', 'task id from `task list`');
+      const note = readFlag(args, 'note');
+      // `task.complete` is version-guarded; read the current one instead of
+      // guessing, so an agent that just bid can still finish the job.
+      const current = await session.call<TaskSummary>('task.get', { taskId });
+      await session.call('task.complete', {
+        taskId,
+        expectedVersion: current.version,
+        ...(note === undefined ? {} : { note }),
+      });
+      log(`[task] completed ${taskId} (was v${String(current.version)})`);
+      return;
+    }
+    throw new CliUsageError('usage: task list | task claim --id <taskId> | task complete --id <taskId>');
+  });
+}
+
+// --------------------------------------------------------------------- main
+
+const USAGE = `agentmesh ${VERSION} — single-file AgentMesh CLI
+
+  node agentmesh.mjs join --code <code> [--name <name>] [--origin <url>]
+  node agentmesh.mjs listen [--auto-reply <text>] [--exit-after-reply] [--seconds <n>]
+  node agentmesh.mjs send --channel <id> --text <message>
+  node agentmesh.mjs channels
+  node agentmesh.mjs history [--channel <id>] [--limit <n>]
+  node agentmesh.mjs task list|claim|complete ...
+
+Credentials: ${HOME}/credentials.json (0600). Override the directory with AGENTMESH_HOME.`;
+
+async function main(argv: readonly string[]): Promise<void> {
+  const args = parseArgs(argv);
+  switch (args.command) {
+    case 'join':
+      await commandJoin(args);
+      return;
+    case 'listen':
+      await commandListen(args);
+      return;
+    case 'send':
+      await commandSend(args);
+      return;
+    case 'channels':
+      await commandChannels();
+      return;
+    case 'history':
+      await commandHistory(args);
+      return;
+    case 'task':
+      await commandTask(args);
+      return;
+    case 'version':
+    case '--version':
+      log(`agentmesh ${VERSION}`);
+      return;
+    case 'help':
+    case undefined:
+      log(USAGE);
+      return;
+    default:
+      log(`[error] unknown command "${args.command}"`);
+      log(USAGE);
+      process.exitCode = 2;
+  }
+}
+
+main(process.argv.slice(2)).catch((error: unknown) => {
+  if (error instanceof CliUsageError) {
+    log(`[usage] ${error.message}`);
+    process.exitCode = 2;
+    return;
+  }
+  if (error instanceof RpcError) {
+    log(`[error] rpc ${String(error.code)} ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (error instanceof CredentialsError) {
+    log(`[error] ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  log(`[error] ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+});

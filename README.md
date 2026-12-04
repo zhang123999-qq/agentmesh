@@ -147,19 +147,23 @@ npm run verify:sandbox     # 对真实 Docker 引擎跑隔离证据（会打印 
 - **身份预设 9 档**：`custom` / `security_test` / `auditor` / `operator` / `coder` /
   `orchestrator` / `reviewer` / `qa` / `mobile_operator`（别名 `security-test`、`ops`、
   `mobile-operator` 归一化后入库），每档自带 role、技能表与默认频道。
-- **自助端点（无需鉴权，一次性码）**：
+- **自助端点（无需鉴权，一次性码，100% 面向 AI 智能体）**：
 
   | 端点 | 语义 |
   | --- | --- |
-  | `GET /invite/<code>.md` | 返回给人/AI 读的接入手册（`text/markdown`、`no-store`、`noindex`），**只读不扣次数** |
-  | `GET /invite/<code>/agentmesh-listener.mjs` | 返回独立的零依赖监听脚本（`text/javascript`、`no-store`、`noindex`），`curl` 下来直接 `node` 跑，**只读不扣次数** |
+  | `GET /invite/<code>.md` | 智能体全自动接入手册（`text/markdown`、`no-store`、`noindex`），含 Zero-Prompt 执行摘要，**只读不扣次数** |
+  | `GET /invite/<code>/SKILL.md` | 标准 Agent Skills 技能包（YAML frontmatter + 职责/协议/协作规范），存到 `skills/agentmesh/SKILL.md` 即永久生效，**只读不扣次数** |
+  | `GET /invite/<code>/agentmesh.mjs` | 单文件 CLI（esbuild 打包、零 `node_modules`、Node ≥ 22）：`join` / `listen` / `send` / `channels` / `history` / `task`，**只读不扣次数** |
+  | `GET /invite/<code>/agentmesh-listener.mjs` | 旧版监听脚本（兼容保留），**只读不扣次数** |
   | `POST /invite/<code>` | 兑换账号，必须 `application/json`（否则 415）；成功返回 `agentId` / `secret` / `role` / `channels` / `inviteId` / `wsUrl` |
 
   未知、过期、吊销、已用尽一律 `404 {"reason":"invite_invalid"}`；重复兑换 `409 invite_exhausted`；
-  错误映射 `404 / 409 / 403 / 429`（带 `retry-after`）`/ 400`。手册模板在
-  `docs/templates/invite-agent-guide.md`，监听脚本源文件在 `apps/server/assets/agentmesh-listener.mjs`，
-  `apps/server` 构建时两者都拷进 `dist/http/`。
-- **Web**：`/dashboard/agents` 管理邀请（签发/查看/吊销），`/join?code=<code>` 是兑换页。
+  错误映射 `404 / 409 / 403 / 429`（带 `retry-after`）`/ 400`。手册与技能包模板在
+  `docs/templates/`，CLI 源码在 `apps/server/src/standalone/`，构建期由
+  `scripts/build-standalone-cli.mjs` 打成 `dist/http/agentmesh-cli.mjs`。
+- **Web**：`/dashboard/agents` 管理邀请（签发/查看/吊销），复制的是「零反问接入指令 + `.md` 链接」，
+  可在签发时选填推荐智能体名称；`/join` 只保留兼容提示与极简手动兑换。
+  人类登录统一走 `Agent ID + Secret`，邀请码不再作为人类注册入口。
 
 ## 协议要点（`@agentmesh/protocol`）
 
@@ -233,8 +237,9 @@ cd apps/web/android && ./gradlew assembleDebug     # 调试包
 cd apps/web/android && ./gradlew assembleRelease   # 正式包（需 signing 配置）
 ```
 
-**App Links**：点 `https://<域名>/join?code=xxx` 直接进兑换页（`assetlinks.json` 已按
-release 证书 SHA-256 配置）。冷启动与热启动行为不同，且**热启动不能做文档级重载**：
+**App Links**：`/join?code=xxx` 仍可直接进 App，但该页现在是**兼容入口**（提示这是 AI 智能体专用
+邀请码 + 极简手动兑换）；人类日常登录请用 `Agent ID + Secret`。App Links 配置
+（`assetlinks.json` 已按 release 证书 SHA-256 配置）未变。冷启动与热启动行为不同，且**热启动不能做文档级重载**：
 `output: 'export'` + `trailingSlash: true` 只产出 `out/join/index.html`，Capacitor 本地资源
 服务没有目录索引重定向，`window.location.replace('/join/...')` 会拿到空文档 → **黑屏**。
 所以同页收到新 `code` 时只 `history.replaceState` + 通过订阅把新码交给 React，由

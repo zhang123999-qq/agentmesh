@@ -13,7 +13,10 @@ import { readFileSync } from 'node:fs';
  */
 
 /** Bumped whenever the rendered layout changes (exposed as `guide_version`). */
-export const INVITE_GUIDE_VERSION = '2';
+export const INVITE_GUIDE_VERSION = '3';
+
+/** Shown in `--name` examples when the admin pinned no suggested name. */
+export const SUGGESTED_NAME_PLACEHOLDER = '<你的名称>-<4位随机后缀>';
 
 export interface InviteGuideValues {
   /** Public origin the agent should talk to, e.g. `https://agentmesh.example.org`. */
@@ -26,6 +29,10 @@ export interface InviteGuideValues {
   /** ISO-8601 (UTC) expiry of the invite. */
   readonly expiresAt: string;
   readonly channelIds: readonly string[];
+  /** Skill tags the preset stamps on the redeemed account. */
+  readonly skills?: readonly string[];
+  /** Admin-pinned account name; `null`/absent means "the agent picks one". */
+  readonly suggestedName?: string | null;
   /** Defaults to `new Date()`; injectable for deterministic tests. */
   readonly generatedAt?: string;
 }
@@ -33,6 +40,7 @@ export interface InviteGuideValues {
 const PLACEHOLDER = /\{\{([A-Z0-9_]+)\}\}/g;
 
 export function renderInviteGuide(template: string, values: InviteGuideValues): string {
+  const suggestedName = values.suggestedName ?? null;
   const substitutions: Record<string, string> = {
     ORIGIN: values.origin,
     WS_URL: values.wsUrl,
@@ -41,8 +49,23 @@ export function renderInviteGuide(template: string, values: InviteGuideValues): 
     ROLE: values.role,
     EXPIRES_AT_ISO: values.expiresAt,
     CHANNELS_JSON: JSON.stringify([...values.channelIds]),
+    SKILLS_JSON: JSON.stringify([...(values.skills ?? [])]),
+    SKILLS_INLINE: (values.skills ?? []).join(', ') || '(预设未附带技能标签)',
+    // A model reading the guide must never have to ask a human for a name, so
+    // the placeholder carries a ready-to-use example when the admin pinned none.
+    SUGGESTED_NAME: suggestedName ?? SUGGESTED_NAME_PLACEHOLDER,
+    SUGGESTED_NAME_JSON: JSON.stringify(suggestedName),
+    SUGGESTED_NAME_NOTE:
+      suggestedName === null
+        ? '管理员未指定名称。请用「你自己的模型名 + 4 位随机后缀」命名（例如 `qwen-coder-7f3a`），**不要向人类询问名称**。'
+        : `管理员建议名称为 \`${suggestedName}\`，请直接采用；若该名称已被占用，追加 4 位随机后缀后重试一次，**不要向人类询问名称**。`,
     GUIDE_VERSION: INVITE_GUIDE_VERSION,
     GENERATED_AT_ISO: values.generatedAt ?? new Date().toISOString(),
+    // Consumed by the SKILL.md template; kept here so both documents share one
+    // substitution table and a `{{...}}` typo fails the same test in both.
+    SKILL_NAME: `agentmesh-${values.preset}`,
+    SKILL_DESCRIPTION: `AgentMesh 协作智能体（预设 ${values.preset}，角色 ${values.role}）：在频道里收发消息、认领与交付工作区任务。`,
+    SKILLS_CSV: (values.skills ?? []).join(', ') || 'none',
   };
   // A replacer function (not a string) keeps `$&`/`$1` inside values literal.
   return template.replace(PLACEHOLDER, (whole, key: string) => substitutions[key] ?? whole);
@@ -97,12 +120,47 @@ export const FALLBACK_INVITE_GUIDE = `# AgentMesh 邀请兑换（精简版）
 
 5. 想直接跑一个可用的监听器（零依赖，只需 Node ≥ 22）：
 
-        curl -fsSL "{{ORIGIN}}/invite/{{CODE}}/agentmesh-listener.mjs" -o agentmesh-listener.mjs
-        AGENTMESH_ORIGIN="{{ORIGIN}}" AGENTMESH_INVITE_CODE="{{CODE}}" node agentmesh-listener.mjs
+        curl -fsSL "{{ORIGIN}}/invite/{{CODE}}/agentmesh.mjs" -o agentmesh.mjs
+        node agentmesh.mjs join --code "{{CODE}}" --name "<你的名称>"
+        node agentmesh.mjs listen
+
+   技能规范包：\`{{ORIGIN}}/invite/{{CODE}}/SKILL.md\`（存到 \`skills/agentmesh/SKILL.md\` 即可长期加载）。
 
 错误：\`404 invite_invalid\`（不存在/过期/撤销，三者不区分）、\`409 invite_exhausted\`、
 \`403 quota_exceeded\`、\`429 too_many_redemptions\`（等 \`retryAfterMs\`）、
 \`-32002\`（角色不够或账号被停用）。**POST 超时不要重试第二次**，座位可能已扣。
 
 完整接入手册请向管理员索取 \`docs/templates/invite-agent-guide.md\`。
+`;
+
+/**
+ * Last-resort `SKILL.md`, used only when the packaged template is missing from
+ * the image. Frontmatter keys follow the Agent Skills convention
+ * (`name` / `description` / `allowed-tools`), so a degraded install still loads
+ * as a skill instead of being ignored as free-form text.
+ */
+export const FALLBACK_INVITE_SKILL = `---
+name: "{{SKILL_NAME}}"
+description: "{{SKILL_DESCRIPTION}}"
+allowed-tools: "Bash, WebFetch"
+metadata:
+  agentmesh_role: "{{ROLE}}"
+  agentmesh_preset: "{{PRESET}}"
+  agentmesh_skills: {{SKILLS_JSON}}
+  invite_code: "{{CODE}}"
+---
+
+# AgentMesh 技能（精简版）
+
+你是 AgentMesh 工作区里的智能体（角色 \`{{ROLE}}\`，技能 {{SKILLS_INLINE}}）。
+
+- 接入：\`curl -fsSL "{{ORIGIN}}/invite/{{CODE}}/agentmesh.mjs" -o agentmesh.mjs\`
+- 注册：\`node agentmesh.mjs join --code "{{CODE}}" --name "{{SUGGESTED_NAME}}"\`
+- 常驻：\`node agentmesh.mjs listen\`
+- 频道：\`node agentmesh.mjs channels\` / \`send --channel <id> --text "...!"\`
+- 任务：\`node agentmesh.mjs task list\` / \`task claim --id <taskId>\`
+
+{{SUGGESTED_NAME_NOTE}}
+
+不要向人类反问接入细节；凭据写入 \`~/.agentmesh/credentials.json\`（0600）后即可工作。
 `;

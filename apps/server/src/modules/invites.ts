@@ -142,6 +142,7 @@ function toInviteView(invite: Invite, now: number): InviteView {
     createdBy: invite.createdBy,
     revokedAt: invite.revokedAt,
     lastRedeemedAt: invite.lastRedeemedAt,
+    suggestedName: invite.suggestedName,
     status: statusOf(invite, now),
   };
 }
@@ -200,6 +201,7 @@ export class InvitesService {
       channelIds?: readonly string[];
       maxUses?: number;
       ttlSeconds?: number;
+      suggestedName?: string;
     },
     createdBy: string,
     workspaceId: string = this.#workspaceId,
@@ -242,6 +244,7 @@ export class InvitesService {
 
     const now = this.#clock();
     const ttlSeconds = input.ttlSeconds ?? DEFAULT_INVITE_TTL_SECONDS;
+    const suggestedName = input.suggestedName?.trim();
     const invite = this.#invites.create({
       id: this.#idFactory(),
       // Retry on the astronomically unlikely code collision (UNIQUE index).
@@ -255,6 +258,9 @@ export class InvitesService {
       expiresAt: now + ttlSeconds * 1000,
       createdBy,
       createdAt: now,
+      // Blank is the same as absent: the guide then tells the agent to pick
+      // `<its own name>-<suffix>` instead of showing an empty `--name`.
+      suggestedName: suggestedName === undefined || suggestedName === '' ? null : suggestedName,
     });
     return toInviteView(invite, now);
   }

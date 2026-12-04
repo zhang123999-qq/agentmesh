@@ -25,7 +25,11 @@ describe('maintenance CLIs', () => {
         version: number;
         targetVersion: number;
       };
-      expect(first.applied).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+      // Version-agnostic on purpose: adding a migration must not require
+      // touching this assertion, it only has to keep applying every step once.
+      expect(first.applied).toEqual(
+        Array.from({ length: CURRENT_SCHEMA_VERSION }, (_, index) => index + 1),
+      );
       expect(first.version).toBe(CURRENT_SCHEMA_VERSION);
       expect(first.targetVersion).toBe(CURRENT_SCHEMA_VERSION);
 

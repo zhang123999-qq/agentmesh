@@ -200,6 +200,133 @@ describe('GET /invite/<code>/agentmesh-listener.mjs', () => {
   });
 });
 
+describe('GET /invite/<code>/SKILL.md', () => {
+  it('renders an Agent Skills package with the invite defaults and spends no seat', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'coder' });
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}/SKILL.md` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('text/markdown; charset=utf-8');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-robots-tag']).toBe('noindex, nofollow');
+
+    const body = response.body;
+    // Standard Agent Skills frontmatter: tools parse this, not prose.
+    expect(body.startsWith('---\n')).toBe(true);
+    expect(body).toContain('name: "agentmesh-coder"');
+    expect(body).toContain('description:');
+    expect(body).toContain('allowed-tools:');
+    expect(body).toContain('agentmesh_role: "agent"');
+    expect(body).toContain('invite_code: "');
+    // Preset skills travel into the document, and no placeholder survives.
+    expect(body).toContain('"typescript"');
+    expect(body).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+    // No pinned name → the "pick your own, never ask a human" note.
+    expect(body).toContain('不要向人类询问名称');
+
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+    const redeem = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'skill-reader' },
+    });
+    expect(redeem.statusCode).toBe(200);
+  });
+
+  it('uses the admin-pinned suggested name when there is one', async () => {
+    const app = buildServer({
+      config: testConfig(),
+      logger: silentLogger(),
+      store: openStore(':memory:'),
+    });
+    apps.push(app);
+    app.store!.repos.channels.create({ id: 'chn_ops', name: 'ops' });
+    const code = app.invites!.create(
+      { preset: 'coder', channelIds: ['chn_ops'], suggestedName: 'QwenPaw-Coder' },
+      'agt_admin',
+    ).code;
+
+    const skill = await app.inject({ method: 'GET', url: `/invite/${code}/SKILL.md` });
+    expect(skill.body).toContain('"QwenPaw-Coder"');
+    expect(skill.body).toContain('| 建议名称 | `QwenPaw-Coder` |');
+
+    const guide = await app.inject({ method: 'GET', url: `/invite/${code}.md` });
+    expect(guide.body).toContain('suggested_name: "QwenPaw-Coder"');
+    expect(guide.body).toContain('--name "QwenPaw-Coder"');
+  });
+
+  it('answers one uniform 404 for unknown, revoked and exhausted codes', async () => {
+    const { app, invite } = makeHarness();
+
+    const unknown = await app.inject({ method: 'GET', url: '/invite/nope/SKILL.md' });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toEqual({ reason: 'invite_invalid' });
+
+    const code = invite();
+    const spent = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'spent-skill' },
+    });
+    expect(spent.statusCode).toBe(200);
+    const after = await app.inject({ method: 'GET', url: `/invite/${code}/SKILL.md` });
+    expect(after.statusCode).toBe(404);
+    expect(after.json()).toEqual({ reason: 'invite_invalid' });
+  });
+});
+
+describe('GET /invite/<code>/agentmesh.mjs', () => {
+  it('serves the built CLI bundle as text/javascript and spends no seat', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'coder' });
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}/agentmesh.mjs` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-robots-tag']).toBe('noindex, nofollow');
+    // Built by scripts/build-standalone-cli.mjs before tests run.
+    expect(response.body.split('\n')[0]).toBe('#!/usr/bin/env node');
+    expect(response.body).toContain('agentmesh.mjs');
+    expect(response.body).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+    // Zero external imports: only `node:` builtins survive bundling.
+    expect(response.body).not.toMatch(/^\s*import[^'"]*['"](?!node:)/m);
+
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+    const redeem = await app.inject({
+      method: 'POST',
+      url: `/invite/${code}`,
+      payload: { name: 'cli-reader' },
+    });
+    expect(redeem.statusCode).toBe(200);
+  });
+
+  it('answers 404 invite_invalid for unknown codes', async () => {
+    const { app } = makeHarness();
+    const response = await app.inject({ method: 'GET', url: '/invite/nope/agentmesh.mjs' });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ reason: 'invite_invalid' });
+  });
+
+  it('reports a missing bundle instead of pretending the code is invalid', async () => {
+    const app = buildServer({
+      config: testConfig(),
+      logger: silentLogger(),
+      store: openStore(':memory:'),
+      inviteHttpOptions: { standaloneCli: '' },
+    });
+    apps.push(app);
+    const code = app.invites!.create({ preset: 'coder' }, 'agt_admin').code;
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}/agentmesh.mjs` });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ reason: 'cli_unavailable' });
+  });
+});
+
 describe('POST /invite/<code>', () => {
   it('redeems once and returns the credentials', async () => {
     const { app, invite } = makeHarness();

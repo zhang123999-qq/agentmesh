@@ -395,6 +395,15 @@ export const inviteCreateParamsSchema = z.object({
   maxUses: z.number().int().min(1).max(MAX_INVITE_USES).optional(),
   /** Lifetime in seconds. Default 24h. */
   ttlSeconds: z.number().int().min(MIN_INVITE_TTL_SECONDS).max(MAX_INVITE_TTL_SECONDS).optional(),
+  /**
+   * Recommended account name for the agent that redeems this invite.
+   *
+   * Invites are agent-only from v15 on: a model reading `GET /invite/<code>.md`
+   * should adopt this name instead of asking a human. It is a *suggestion* —
+   * `invite.redeem` still accepts any free name, because two invites may carry
+   * the same suggestion and the second redemption must still succeed.
+   */
+  suggestedName: z.string().min(1).max(64).optional(),
 });
 export type InviteCreateParams = z.infer<typeof inviteCreateParamsSchema>;
 
@@ -453,6 +462,8 @@ export const inviteViewSchema = z.object({
   createdBy: z.string().min(1),
   revokedAt: z.number().int().nonnegative().nullable(),
   lastRedeemedAt: z.number().int().nonnegative().nullable(),
+  /** Suggested account name for the redeeming agent (`null` = agent chooses). */
+  suggestedName: z.string().min(1).nullable(),
   status: inviteStatusSchema,
 });
 export type InviteView = z.infer<typeof inviteViewSchema>;

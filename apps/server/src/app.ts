@@ -122,7 +122,10 @@ export interface BuildServerOptions {
    * Seams for the invite HTTP routes (tests render/serve a fixed guide or
    * script instead of reading `dist/http` from disk).
    */
-  readonly inviteHttpOptions?: Pick<InviteHttpOptions, 'guideTemplate' | 'listenerScript'>;
+  readonly inviteHttpOptions?: Pick<
+    InviteHttpOptions,
+    'guideTemplate' | 'listenerScript' | 'skillTemplate' | 'standaloneCli'
+  >;
   /**
    * Register the task module (US-008). Default: on whenever a store is wired.
    * Turn it off when the caller installs its own `task.*` stubs.
