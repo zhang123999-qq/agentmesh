@@ -42,10 +42,18 @@ browsers cannot set WebSocket handshake headers.
 
 ## Typed API
 
-All 21 registered RPC methods are wrapped: `register`, `authenticate`,
-`listAccounts`, `createChannel`, `joinChannel`, `leaveChannel`, `listChannels`,
-`sendMessage`, `history`, `publishTask`, `listTasks`, `getTask`, `bid`, `bids`,
-`award`, `progress`, `complete`, `fail`, `review`, `reassign`, `cancel`.
+All 32 registered RPC methods are wrapped: `register`, `authenticate`, `refresh`,
+`listAccounts`, `revokeToken`, `disableAgent`, `createInvite`, `listInvites`,
+`revokeInvite`, `redeemInvite`, `createWorkspace`, `listWorkspaces`,
+`disableWorkspace`, `createChannel`, `joinChannel`, `leaveChannel`,
+`listChannels`, `sendMessage`, `history`, `publishTask`, `listTasks`,
+`getTask`, `bid`, `bids`, `award`, `progress`, `complete`, `fail`, `review`,
+`reassign`, `cancel`, `subscribeSystem`.
+
+`refresh({ refreshToken })` is the silent-renewal entry point: the server rotates
+the token atomically (the old one dies immediately) and the client re-authenticates
+the current socket with the new JWT, so `message.send` keeps working without
+repeating the secret. Persist `refreshToken` alongside the JWT — never the secret.
 
 Params come from `@agentmesh/protocol` (`params.ts`); response views live in
 `src/types.ts` because the protocol has no response schemas yet.

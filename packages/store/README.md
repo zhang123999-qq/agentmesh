@@ -20,26 +20,35 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 
 | 表 | 说明 |
 | --- | --- |
-| `accounts` | 账号：`skills` 为 JSON 数组，`role` 为 admin/agent/observer |
+| `accounts` | 账号：`skills` 为 JSON 数组，`role` 为 admin/workspace_admin/agent/observer；`disabled_at` 非空即停用（v12） |
+| `workspaces` | 租户注册表（v9）：seed `default`；v10 起带 `invite_code / invite_expires_at / disabled_at / max_agents` |
 | `channels` | 频道 |
-| `channel_members` | 频道成员（`(channel_id, agent_id)` 复合主键，`add` 幂等）；**主键不含 `workspace_id`**，多工作区共存需 US-022+ 重建表 |
+| `channel_members` | 频道成员（`(workspace_id, channel_id, agent_id)` 复合主键，`add` 幂等）；v9 起主键含 `workspace_id` |
 | `messages` | 消息；`seq` 与 `events.seq` 属同一全局序列空间，用于历史分页与流式去重；v3 起 `uq_messages_seq` 强制**全局唯一** |
 | `tasks` | 任务；`version` 用于乐观并发 CAS |
 | `task_bids` | 竞标；OR-Set 元素级删除元数据 + 压缩游标 |
 | `events` | 只追加事件日志；`seq INTEGER PRIMARY KEY AUTOINCREMENT`（全局单调递增、全局唯一、不复用） |
 | `snapshots` | 聚合快照（迁移 v2）；`(aggregate_id, version)` 主键，`seq` 记录覆盖到的全局水位 |
+| `revoked_tokens` | 撤销表（v11）：`jti` 主键、`expires_at / revoked_at / workspace_id` |
+| `invites` | 一次性邀请码（v12）：`code` 唯一、`role / preset / skills / channel_ids / max_uses / uses / expires_at / revoked_at / last_redeemed_at` |
+| `refresh_tokens` | 刷新令牌（v13）：`token_hash` 主键（只存 SHA-256）、`agent_id`、`expires_at`（epoch 秒）、`rotated_at`、`revoked_at` |
 | `schema_version` | 迁移台账 |
 
-所有业务表都带 `workspace_id TEXT NOT NULL DEFAULT 'default'` 与索引；MVP 默认单工作区，
-不做隔离逻辑，但 schema/索引已就绪。
+所有业务表都带 `workspace_id TEXT NOT NULL DEFAULT 'default'` 与索引。v9 起多工作区可以在同一库里
+共存（`channel_members` 主键含 workspace），隔离逻辑在服务端按 token claim 生效；DAO 的 `add`/`get`
+仍按 workspace 作用域读写。
 
-### 多租户债务（M3 前置加固，明确记录）
+### 多租户（US-022 / v9 已完成）
 
-`channel_members` 的主键仍是 `(channel_id, agent_id)`，**不含 `workspace_id`**，因此两个
-工作区无法在同一表里共存相同的 `(channel_id, agent_id)`。迁移 v3 只补了增量唯一索引
-`uq_channel_members_ws (workspace_id, channel_id, agent_id)` 作为过渡；真正支持多工作区
-共存需要重建该表并把主键改为 `(workspace_id, channel_id, agent_id)`，该重建推迟到
-**US-022+**。MVP 单工作区下行为不变（`add`/`get` 仍按 workspace 作用域读写）。
+`channel_members` 的主键在 v9 已重建为 `(workspace_id, channel_id, agent_id)`，两个工作区
+可以在同一张表里共存相同的 `(channel_id, agent_id)`；v3 的过渡索引
+`uq_channel_members_ws` 折叠进了新主键，不再单独存在。其余业务表自 v1 起就带
+`workspace_id TEXT NOT NULL DEFAULT 'default'`，v9 通过 seed `default` 工作区 + 默认值
+保留既有行，无需回填。
+
+v10 起 `workspaces` 还承载租户生命周期（`invite_code / invite_expires_at / disabled_at /
+max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_tokens` 都按
+`workspace_id` 归属。
 
 ## 迁移
 
@@ -62,6 +71,11 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 | v6 | `bid_events_per_version` | 删除 v5 全量唯一索引，改为**部分唯一索引** `uq_events_aggregate_version_status`（排除 `task.bid.placed` / `task.bid.received`），允许同一 task version 上有多条竞标事件，同时仍保证状态事件每版本唯一 |
 | v7 | `task_progress_and_side_effect_events` | `tasks.progress` 列（原地更新，不递增 version）；部分唯一索引扩展到排除 `task.progress.updated` / `task.dependency.failed` |
 | v8 | `task_completed_at` | `tasks.completed_at` 列（review approve 进入 done 时写入） |
+| v9 | `multi_tenant_schema` | `workspaces` 表 + seed `default`；`channel_members` 主键改为 `(workspace_id, channel_id, agent_id)` |
+| v10 | `workspace_lifecycle` | `workspaces.invite_code / invite_expires_at / disabled_at / max_agents`（租户配额与停用） |
+| v11 | `revoked_tokens` | 撤销表 `revoked_tokens(jti PK, expires_at, revoked_at, workspace_id)` + 过期清理索引；重启后撤销仍生效 |
+| v12 | `agent_invites` | `invites` 一次性邀请码表（`code` 唯一、`preset`、`max_uses/uses`、`expires_at`、`revoked_at`）+ `accounts.disabled_at` |
+| v13 | `refresh_tokens` | `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)` + `idx_refresh_tokens_agent` / `idx_refresh_tokens_expiry`；**只存 SHA-256**，`expires_at` 是 epoch **秒**（对齐 JWT `exp`），其余时间戳为毫秒 |
 
 v5 的索引是**强制约束**：如果已有数据库里存在重复的
 `(workspace_id, aggregate_id, version)`，迁移会明确失败而不是静默跳过；先修复重复行再启动。
@@ -95,5 +109,8 @@ SQL 为 `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`
 ## DAO 一览
 
 `AccountsDao` / `ChannelsDao` / `ChannelMembersDao` / `MessagesDao` / `TasksDao` /
-`TaskBidsDao` / `EventsDao`，由 `createRepositories(db)` 一次性装好。
+`TaskBidsDao` / `EventsDao` / `InvitesDao` / `RevokedTokensDao` / `RefreshTokensDao` /
+`WorkspacesDao`，由 `createRepositories(db)` 一次性装好。
 `EventsDao` 只提供 `append`，没有 update/delete —— 日志不可变。
+`RefreshTokensDao` 提供 `create` / `findByHash` / `rotate` / `revokeAllForAgent` /
+`countActive` / `pruneExpired`，所有轮换与吊销由服务端在 `withTransaction()` 内调用。

@@ -15,6 +15,7 @@ plugin registry and pino structured logging.
 | `DB_PATH` | `data/agentmesh.db` | SQLite path (`:memory:` allowed). |
 | `JWT_SECRET` | dev placeholder | **Required** when `NODE_ENV=production`; min 16 chars. |
 | `JWT_EXPIRES_IN_SECONDS` | `3600` | Access-token lifetime, 1…2592000 seconds. |
+| `REFRESH_TOKEN_TTL_SECONDS` | `2592000` | Refresh-token lifetime (30 days), 1…31536000 seconds. Independent of the access token: it is how long a client can stay logged in without the secret. |
 | `JWT_ISSUER` | `agentmesh` | Written as `iss` and required on every token. |
 | `ALLOW_ADMIN_SELF_REGISTER` | `false` | Allow `agent.register` with `role: "admin"`. |
 | `DEMO_MODE` | `false` | Force `AlwaysExploreForDemo` for deterministic US-017 demo runs (US-009). |
@@ -24,7 +25,7 @@ plugin registry and pino structured logging.
 | `WS_PATH` | `/ws` | WebSocket upgrade path (must start with `/`). |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated exact origins allowed to open a browser WebSocket (CSWSH defence); wildcards rejected. **Required when `NODE_ENV=production`** (startup fails if empty). Development defaults to localhost/127.0.0.1/[::1]. |
 | `ALLOW_MISSING_ORIGIN` | `true` | Allow upgrades with no `Origin` header (SDK/CLI/demo). Default true in both environments; set `false` only if every client is a browser. |
-| `WS_HEARTBEAT_INTERVAL_MS` | `30000` | Native WS ping interval; a socket that misses one round is terminated. |
+| `WS_HEARTBEAT_INTERVAL_MS` | `30000` | Native WS ping interval. A socket is terminated only after **2 consecutive** rounds without a response (`pong` or an app-level `ping`), so a single lost packet or a short mobile lock does not kill the connection. |
 | `RESUME_MAX_EVENTS` | `1000` | Hard replay window for one `resume`; larger gaps get `gap_too_large`. |
 | `WS_CONNECTION_RATE_LIMIT` | `100` | Per-connection JSON-RPC requests/second (soft `-32005`). |
 | `WS_CONNECTION_BURST` | `100` | Per-connection token bucket capacity. |
@@ -47,6 +48,17 @@ Invalid values fail fast at startup with `ConfigError` (field name included).
   `Authorization: Bearer <jwt>` is verified once by the dispatcher and exposed
   to handlers as `ctx.auth` / `ctx.role`; a malformed/expired token fails the
   message with `-32001` instead of falling back to anonymous.
+- `GET /invite/:code.md` → the onboarding guide (`text/markdown`, `no-store`,
+  `noindex`), rendered from `docs/templates/invite-agent-guide.md`.
+- `GET /invite/:code/agentmesh-listener.mjs` → the zero-dependency listener
+  script (`text/javascript`, `no-store`, `noindex`), copied into `dist/http/` at
+  build time; `curl` it and run with `node`, no manual copy-paste.
+- `POST /invite/:code` → redeem the invite (`application/json` only) for
+  `agentId` / `secret` / `role` / `channels` / `inviteId` / `wsUrl`.
+  All three validate with `invites.peek()` and are **read-only**: they never
+  write to the store or consume a redemption. Invalid/expired/exhausted/revoked
+  codes are `404 {"reason":"invite_invalid"}`; a missing script asset is
+  `500 {"reason":"listener_unavailable"}`.
 
 ## Channels and messages (US-007 / US-010)
 
@@ -174,25 +186,30 @@ the future.
 - Notifications (`task.review.decided`, `task.reassigned`, `task.cancelled`)
   use the same transaction frame stack and are pushed after commit.
 
-There is no `task.cancel` RPC: `open → cancelled` is reached only by the
-internal reclaim sweeper. Manual cancellation is deferred to US-013, so an
-`open` task with neither a deadline nor `TASK_OPEN_TTL_SECONDS` configured
-stays `open` until an operator changes it out of band.
+`task.cancel` (US-013) cancels `open` / `bidding` / `in_progress` / `review` tasks
+on demand (CAS on `version`, refuses terminal states). The internal reclaim
+sweeper still exists for tasks nobody cancelled: `open` tasks past their
+`deadline`, or older than `TASK_OPEN_TTL_SECONDS` when that is > 0, plus
+`bidding` tasks whose window closed with no live bids.
 
-## MVP tenancy limits (documented debt)
+## Tenancy (US-022…US-025; schema v9/v10)
 
-The store schema is workspace-ready, but the server is wired for a single
-workspace (`default`):
+Multi-tenant isolation is implemented: every authenticated request takes
+`workspaceId` from the token claim (never from a header), cross-tenant reads
+answer `-32004` and cross-tenant writes `-32002`, presence is sharded per
+workspace, and a disabled tenant rejects new `agent.authenticate` / handshakes.
 
-- `agent.register` always writes the deployment default workspace; a request
-  header cannot place an identity in another tenant.
-- `TasksService.reclaimExpired()` is constructed with `workspaceId: 'default'`,
-  so tasks published in a non-default workspace are not swept.
-- `presence.update` is broadcast to every authenticated socket in the process,
-  without the workspace filter applied to log-driven pushes.
+Two deliberate leftovers, both single-process/single-sweep issues rather than
+isolation holes:
 
-These are accepted for the single-workspace MVP and must be fixed before
-hosting more than one workspace per process (US-022+).
+- `agent.register` always writes the deployment default workspace — new tenants
+  are created explicitly by `workspace.create` (platform admin), which returns a
+  one-time `inviteCode`; an anonymous client cannot pick a tenant.
+- The **reclaim timers** (`reclaimExpired()` / `closeExpiredBidding()`) still run
+  with the module's `workspaceId: 'default'`, so tasks published in a non-default
+  tenant are not swept automatically. Withdrawing a task by hand still works via
+  `task.cancel`. Sweeping every tenant needs a "list workspaces then loop" change
+  (tracked as debt, not scheduled).
 
 ## WebSocket transport (US-006)
 
@@ -244,8 +261,11 @@ registry and log stream.
 | Method | Purpose | Who |
 | --- | --- | --- |
 | `agent.register` | `{name, owner?, skills?, role?}` → `{agentId, token, role, expiresAt, secret}` | anyone (role defaults to `agent`; `admin` needs `ALLOW_ADMIN_SELF_REGISTER`) |
-| `agent.authenticate` | `{agentId?, name?, secret}` → fresh token, appends `account.authenticated` | existing accounts (or a valid token refreshing itself) |
+| `agent.authenticate` | `{agentId?, name?, secret}` → fresh token + `refreshToken` (+ `refreshExpiresAt`), appends `account.authenticated` | existing accounts (or a valid token refreshing itself) |
+| `agent.refresh` | `{refreshToken}` → new token + new `refreshToken` (old one is revoked in the same transaction) | anyone holding a live refresh token; no role required |
 | `agent.list` | `{limit?, offset?, role?}` → `{accounts, total, limit, offset}` | `admin`, `agent` |
+| `agent.revokeToken` | `{targetToken}` → revokes that `jti` **and every active refresh token of the account** | `admin` |
+| `agent.disable` | `{agentId}` → `disabled_at`, closes live sessions, revokes refresh tokens | `admin` |
 
 - Tokens are HS256 JWTs (`sub` = agentId, `role`, `workspaceId`, `iss`, `aud`,
   `iat`, `exp`, `jti`).
@@ -302,9 +322,10 @@ the first admin; the server logs a warning when it is enabled in production.
    **always** the token's `workspaceId` claim. The `X-Workspace-Id` header is
    ignored for authenticated reads/writes (it only seeds the context of
    anonymous transport calls, e.g. `register`, which writes to the deployment
-   default). *(Recorded stricter option for later: reject a request whose
-   `X-Workspace-Id` disagrees with the token with `-32002` — candidate for
-   US-022+; current behaviour per (a) is "ignore the header".)*
+   default). *(Stricter option, deliberately not taken: reject a request whose
+   `X-Workspace-Id` disagrees with the token with `-32002`. Current behaviour is
+   "ignore the header", which keeps proxies/UI code from breaking; revisit if a
+   cross-tenant header confusion ever shows up in audits.)*
 4. **Name uniqueness.** `register` judges duplicates exactly like the table's
    global `UNIQUE` constraint (across workspaces) and answers a neutral
    `-32602 name unavailable` with only `data.field = "name"` — the submitted
@@ -381,11 +402,20 @@ no password KDF and no SQLCipher in this build.
   or an expired `exp` are rejected with `-32001`.
 - **Payload.** Only `sub`, `role`, `workspaceId`, `iss`, `aud`, `iat`, `exp`,
   `jti`. No secret, digest, owner/email or internal note belongs in a JWT.
-- **Token revocation (not implemented).** A leaked token remains valid until
-  `exp` (default **3600 s**). Mitigations: short TTL, per-identity auth
-  throttling, and rotating `JWT_SECRET` (which invalidates every token and
-  requires a maintenance window + re-authentication). A `jti` blacklist or
-  short-lived access + refresh tokens is a US-022+ candidate.
+- **Refresh tokens (v13).** `agent.authenticate` also returns a `refreshToken`
+  (32 bytes CSPRNG, base64url; only `sha256` is stored in `refresh_tokens`).
+  `agent.refresh` checks four locks — not rotated, not revoked, not expired,
+  account and workspace not disabled — and then rotates **atomically** inside
+  `withTransaction()`: the old token is dead the moment the new one is issued,
+  so replay only yields `-32001 refresh_invalid`. This is what lets a browser or
+  Android client survive an expired JWT without ever storing the secret; the
+  client keeps the refresh token next to the JWT in `localStorage`.
+- **Token revocation.** `agent.revokeToken` (admin) persists the `jti` in
+  `revoked_tokens` (v11), so it survives restarts; in-process LRU is only a
+  cache and a failed warm-up blocks startup. Revocation and `agent.disable`
+  also kill every active refresh token of that account, so a long-lived client
+  cannot silently come back. `JWT_SECRET` rotation remains the blunt instrument
+  (invalidates everything, needs a maintenance window).
 - **Transport.** TLS terminates at the reverse proxy; Node listens on HTTP/ws.
   Browser WebSocket upgrades are checked against `ALLOWED_ORIGINS`
   (CSWSH defence). Non-browser clients without an `Origin` are governed by
@@ -416,15 +446,15 @@ no password KDF and no SQLCipher in this build.
   `err.body`, `err.request`, `err.payload`, `req.body`, `request.body`. It does
   **not** use top-level `*.body`/`*.payload` wildcards, so normal business
   `payload` logs remain intact.
-- **At rest.** SQLite is plaintext; rely on OS/volume encryption. The deployment
-  must create the database parent directory with mode `700` (this repository has
-  no Docker/部署 script yet — US-018 owns it). Database-level encryption via
-  `better-sqlite3-multiple-ciphers` (SQLCipher-compatible) is a drop-in candidate
-  for US-022+, deliberately not in the MVP.
-- **Hash chain.** `prevHash` is written and `verifyEventChain` exists, but
-  neither is enforced automatically: DB write access can rewrite history.
-  A real tamper-evidence guarantee needs periodic verification + external
-  anchoring.
+- **At rest.** SQLite is plaintext; rely on OS/volume encryption (Docker deploys
+  mount the data volume with mode `700`, see `docker/README.md`). Database-level
+  encryption via `better-sqlite3-multiple-ciphers` (SQLCipher-compatible) remains
+  **not done** — it is tracked as US-026 and only when a customer needs the file
+  itself encrypted (decision in `docs/decisions.md`).
+- **Hash chain.** `prevHash` is written and `verifyEventChain` exists; periodic
+  verification ships as US-021C (`HASH_CHAIN_VERIFY_INTERVAL_SECONDS`,
+  `/health.hashChain`), but there is still no automatic write-time enforcement:
+  DB write access can rewrite the tail, and no external anchoring exists yet.
 - **`secretHash` in events.** `account.registered` carries the SHA-256 digest
   (never the plaintext). Event-log access must be at least as restricted as
   the `accounts` table; a future public event API must filter `secretHash`.

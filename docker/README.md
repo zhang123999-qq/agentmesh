@@ -17,6 +17,10 @@ the server down gracefully.
   `JWT_SECRET_FILE` (config fallback; explicit `JWT_SECRET` wins). The secret
   never enters the image, `compose.yaml`, or logs. Production requires ≥32
   bytes; weak values fail fast.
+- **Refresh tokens (v13):** stored as SHA-256 digests in the same SQLite volume,
+  so there is no extra secret to mount. `REFRESH_TOKEN_TTL_SECONDS` (default
+  2592000 = 30 days) is optional; it only decides how long a client can stay
+  logged in without re-entering the secret.
 - **TLS:** **Caddy** terminates TLS. Local/default uses `tls internal`; for
   production set `DOMAIN` and `CADDY_TLS_DIRECTIVE=` (empty) so Caddy obtains a
   public certificate. `ALLOWED_ORIGINS` must list the exact `https://DOMAIN`. The Capacitor Android app's WebView origin is `https://localhost`, so a production deployment serving the app must also list `https://localhost` in `ALLOWED_ORIGINS`; otherwise the app's WebSocket handshake is rejected (403) and surfaces as 1006.
@@ -62,8 +66,9 @@ docker compose -f docker/compose.yaml exec server \
   node apps/server/dist/cli/migrate.js --db /app/data/agentmesh.db
 ```
 
-v8 (`tasks.completed_at`) is safe on an existing v8 database: the CLI reports
-`applied: []` on the second run.
+Migrations are idempotent: re-running the CLI on an already-migrated database
+reports `applied: []` (current schema is **v13**, so an existing v12 database
+gains only `refresh_tokens`).
 
 ## Backup / restore
 
