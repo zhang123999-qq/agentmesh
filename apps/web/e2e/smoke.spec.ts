@@ -67,11 +67,11 @@ test.describe('live stack flow', () => {
     const channelName = `e2e-${Date.now()}`;
     await page.getByPlaceholder('新频道名称').fill(channelName);
     await page.getByRole('button', { name: '创建频道' }).click();
-    await page.getByText(channelName, { exact: true }).click();
+    await page.locator('li').filter({ hasText: channelName }).first().click();
 
     // Send a message and confirm it renders (history + live share one seq key).
     const body = `hello-${Date.now()}`;
-    await page.getByPlaceholder('输入消息...').fill(body);
+    await page.getByPlaceholder('输入消息').fill(body);
     await page.getByRole('button', { name: '发送' }).click();
     await expect(page.getByText(body)).toBeVisible();
   });
