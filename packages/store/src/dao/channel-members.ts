@@ -138,6 +138,14 @@ export class ChannelMembersDao {
     return result.changes;
   }
 
+  /** Delete every membership edge of an account (account deletion cascade). */
+  deleteByAgent(agentId: string, workspaceId: string = DEFAULT_WORKSPACE_ID): number {
+    const result = this.db
+      .prepare('DELETE FROM channel_members WHERE agent_id = ? AND workspace_id = ?')
+      .run(agentId, workspaceId);
+    return result.changes;
+  }
+
   count(channelId: string, workspaceId: string = DEFAULT_WORKSPACE_ID): number {
     const row = this.db
       .prepare(

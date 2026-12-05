@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
+import { ChannelDeleteButton } from '@/components/channel-delete-button';
 import { AssistantMessageBody, StreamingCard, hasToolCalls } from '@/components/assistant-message';
 import { NewMessagesPill } from '@/components/new-messages-pill';
 import { useSdk } from '@/lib/sdk-provider';
@@ -10,6 +11,7 @@ import { useChannelHistory } from '@/lib/use-channel-history';
 import { useSmartScroll } from '@/lib/use-smart-scroll';
 import { useMentionDirectory } from '@/lib/use-mention-directory';
 import { dropChannelCache } from '@/lib/message-cache';
+import { deleteChannelAndRefresh } from '@/lib/channel-maintenance';
 import { loadSession, sessionWorkspaceId } from '@/lib/session';
 import { describeRpcError, isTransientConnectionError } from '@/lib/ws-error';
 import type { ChannelView } from '@agentmesh/sdk';
@@ -21,7 +23,7 @@ const LAST_CHANNEL_KEY = 'agentmesh.channels.selectedChannel.v1';
 const CHANNEL_FETCH_ATTEMPTS = 3;
 
 export default function ChannelsPage() {
-  const { client, sessionReady, agentId } = useSdk();
+  const { client, sessionReady, agentId, isAdmin } = useSdk();
   const { showToast } = useToast();
 
   const [channels, setChannels] = useState<ChannelView[]>([]);
@@ -30,8 +32,13 @@ export default function ChannelsPage() {
   const [newMessage, setNewMessage] = useState('');
   const [createName, setCreateName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [deletingChannelId, setDeletingChannelId] = useState<string | null>(null);
   const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
   const messageInputRef = useRef<MentionInputHandle | null>(null);
+  const accountNames = useMemo(
+    () => new Map(accounts.map((account) => [account.agentId, account.name])),
+    [accounts],
+  );
 
   const selectedChannel = channels.find((c) => c.channelId === selectedId) ?? null;
   const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
@@ -173,6 +180,41 @@ export default function ChannelsPage() {
     persistSelection(channel.channelId);
   };
 
+  const handleDeleteChannel = async (channel: ChannelView) => {
+    if (!client || deletingChannelId !== null) return;
+    if (
+      !window.confirm(
+        `确定删除频道 "${channel.name}" 吗？将清空频道内 ${channel.memberCount} 名成员与全部历史消息，且不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingChannelId(channel.channelId);
+    try {
+      if (selectedId === channel.channelId) {
+        // Let `loadChannels` pick the first (now default) channel after the row
+        // disappears; clearing first avoids loading history for a dead id.
+        setSelectedId(null);
+        persistSelection(null);
+      }
+      dropChannelCache(undefined, {
+        workspaceId,
+        ...(agentId !== null ? { agentId } : {}),
+        channelId: channel.channelId,
+      });
+      await deleteChannelAndRefresh({
+        client,
+        channelId: channel.channelId,
+        reload: loadChannels,
+      });
+      showToast(`已删除频道 ${channel.name}`, 'success');
+    } catch (err) {
+      showToast(describeRpcError(err, '删除频道失败'), 'error');
+    } finally {
+      setDeletingChannelId(null);
+    }
+  };
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!client || selectedId === null || !newMessage.trim() || sending) return;
@@ -247,9 +289,24 @@ export default function ChannelsPage() {
                     }}
                     onClick={() => selectChannel(channel)}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, gap: 6 }}>
                       <strong>{channel.name}</strong>
-                      <span className="badge badge-done" style={{ fontSize: 10 }}>{channel.memberCount}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {channel.channelId === channels[0]?.channelId ? (
+                          <span className="badge badge-done" style={{ fontSize: 10 }} title="默认主频道，不可删除">
+                            主频道
+                          </span>
+                        ) : (
+                          <ChannelDeleteButton
+                            channel={channel}
+                            channels={channels}
+                            isAdmin={isAdmin}
+                            deleting={deletingChannelId === channel.channelId}
+                            onDelete={() => handleDeleteChannel(channel)}
+                          />
+                        )}
+                        <span className="badge badge-done" style={{ fontSize: 10 }}>{channel.memberCount}</span>
+                      </span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
                       ID: {channel.channelId.slice(0, 16)}...
@@ -351,7 +408,12 @@ export default function ChannelsPage() {
                         }}
                       >
                         <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
-                          <strong style={{ color: 'var(--accent)' }}>{msg.senderId}</strong>
+                          <strong style={{ color: 'var(--accent)' }}>
+                            {accountNames.get(msg.senderId) ??
+                              (accountNames.size > 0
+                                ? '已注销账号'
+                                : `${msg.senderId.slice(0, 12)}…`)}
+                          </strong>
                           <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
                             {formatTime(msg.createdAt)}
                           </span>

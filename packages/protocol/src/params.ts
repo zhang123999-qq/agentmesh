@@ -94,6 +94,11 @@ export type MessageHistoryParams = z.infer<typeof messageHistoryParamsSchema>;
 /** Admin-only destructive cleanup (`channel.delete`). */
 export const channelDeleteParamsSchema = z.object({
   channelId: z.string().min(1).max(128),
+  /**
+   * Admin force-clean: evict every remaining member and delete the channel's
+   * messages in the same transaction. Defaults to false (empty channels only).
+   */
+  force: z.boolean().optional(),
 });
 export type ChannelDeleteParams = z.infer<typeof channelDeleteParamsSchema>;
 
@@ -633,3 +638,24 @@ export const agentDisableResultSchema = z.object({
   disabledAt: z.number().int().nonnegative(),
 });
 export type AgentDisableResult = z.infer<typeof agentDisableResultSchema>;
+
+/** `agent.delete`: admin-only physical cleanup of a disabled account. */
+export const agentDeleteParamsSchema = z.object({
+  agentId: z.string().min(1),
+});
+export type AgentDeleteParams = z.infer<typeof agentDeleteParamsSchema>;
+
+export const agentDeleteResultSchema = z.object({
+  deleted: z.literal(true),
+  agentId: z.string().min(1),
+  agentName: z.string().min(1),
+  deletedAt: z.number().int().nonnegative(),
+  /** Membership rows removed from `channel_members`. */
+  channelMembershipsRemoved: z.number().int().nonnegative(),
+  /** Refresh-token rows removed (the credential cannot be resumed). */
+  refreshTokensRemoved: z.number().int().nonnegative(),
+  /** Unfinished tasks whose `assignee` was cleared. */
+  tasksUnassigned: z.number().int().nonnegative(),
+  seq: z.number().int().nonnegative(),
+});
+export type AgentDeleteResult = z.infer<typeof agentDeleteResultSchema>;

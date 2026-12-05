@@ -2,6 +2,36 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 管理后台三类资源清理（RPC 42 / domain 16）
+
+**测试基线：1223 passed / 10 skipped**（adapters 116 + 10 skipped / core 55 / mock-agents 1 /
+protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 180；`INVITE_GUIDE_VERSION`
+保持 **6**，schema 保持 **v16**，零新增 `.skip`，覆盖率阈值一行未改；
+`npm audit --omit=dev` 0 vulnerabilities）。
+
+- 协议新增 `agent.delete`（方法总数 41 → 42）：仅平台 admin；禁止删除自身
+  （`-32003 / cannot_delete_self`）；仅允许删除已停用账号
+  （`-32003 / agent_not_disabled`，提示先 `agent.disable`）；跨 workspace 返回
+  `-32004`。同一事务清理 `channel_members`、`refresh_tokens`、未完成任务
+  （`draft/open/bidding/awarded/in_progress/review`）的 `assignee`，物理删除 `agents`
+  行，保留历史消息与既有事件，并追加 `agent.deleted` 审计事件。生产 `accountGuard`
+  同步改为「账号不存在即拒绝」，因此删除后未过期的 access JWT 也不再可用。
+- `agent.deleted` 加入 domain-only 事件（15 → 16），payload 为
+  `{ agentId, agentName, deletedBy, deletedAt }`；core account reducer 回放时置
+  `exists: false`；SDK 补齐 `deleteAgent()`。
+- `channel.delete` 参数扩展为 `{ channelId, force?: boolean }`：默认最旧频道受保护
+  （`-32003 / default_channel_protected`）；`force: true` 时同一事务删除全部成员、
+  全部消息与频道行，审计事件记录实际 `memberCount` / `messagesDeleted`。
+- Web `/dashboard/channels`：非默认频道对 admin 显示红色「删除」，二次确认后调用
+  `channel.delete({ channelId, force: true })`，删除当前频道时自动切到新的首频道；
+  历史消息发送者缺失时显示「已注销账号」占位。
+- Web `/dashboard/agents`：已停用且非当前登录账号显示单行「删除」；账号区块标题栏
+  提供「一键清理已停用账号（N）」；邀请区块保留单行删除，批量按钮统一为
+  「一键清理失效记录（N）」，均带二次确认与成功/部分失败提示。
+- 测试新增 `agent-delete.test.ts` 4 条、`channel-maintenance.test.ts` 5 条、
+  `agent-maintenance.test.ts` 7 条；`channels.test.ts` 补默认频道保护与 force 清空；
+  协议常量/事件计数同步到 42/16。
+
 ## 2026-12-05 — 通用脑桥与邀请记录清理（模板 v6）
 
 **测试基线：1204 passed / 10 skipped**（adapters 116 + 10 skipped / core 55 / mock-agents 1 /

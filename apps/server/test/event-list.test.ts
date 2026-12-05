@@ -14,6 +14,10 @@ afterEach(async () => {
 
 function makeApp(): FastifyInstance {
   const { db, repos } = openStore(':memory:');
+  // Signed tokens must belong to real accounts: the production account guard
+  // rejects unknown agent ids so a deleted account cannot keep using JWT.
+  repos.accounts.create({ id: 'agt_admin', name: 'audit-admin', role: 'admin' });
+  repos.accounts.create({ id: 'agt_worker', name: 'audit-worker' });
   const app = buildServer({
     config: testConfig(),
     logger: silentLogger(),

@@ -12,6 +12,20 @@ interface Harness {
 
 async function makeServer(): Promise<Harness> {
   const store = openStore(':memory:');
+  // Tokens in this suite are hand-signed; back them with real account rows so
+  // the production account guard (which rejects deleted accounts) lets them pass.
+  if (!store.repos.workspaces.exists('ws-b')) {
+    store.repos.workspaces.create({ id: 'ws-b', name: 'Workspace B' });
+  }
+  store.repos.accounts.create({ id: 'agt_root', name: 'root', role: 'admin' });
+  store.repos.accounts.create({
+    id: 'agt_other',
+    name: 'other-admin',
+    role: 'admin',
+    workspaceId: 'ws-b',
+  });
+  store.repos.accounts.create({ id: 'agt_victim', name: 'victim' });
+  store.repos.accounts.create({ id: 'agt_a', name: 'plain-agent' });
   const app = await startServer({
     config: loadConfig({
       NODE_ENV: 'test',

@@ -601,7 +601,7 @@ describe('message.send', () => {
 interface DeleteResult {
   channelId: string;
   deleted: true;
-  memberCount: 0;
+  memberCount: number;
   messagesDeleted: number;
   seq: number;
 }
@@ -632,6 +632,7 @@ describe('channel.delete', () => {
   it('refuses a channel with members and leaves every row untouched', async () => {
     const h = makeHarness();
     const admin = await h.register('admin', 'admin');
+    await h.call(METHODS.channel.create, { name: 'general' }, { token: admin.token });
     const created = resultOf<ChannelResult>(
       await h.call(METHODS.channel.create, { name: 'busy' }, { token: admin.token }),
     );
@@ -656,6 +657,7 @@ describe('channel.delete', () => {
   it('deletes an empty channel, its messages/members and writes the audit event', async () => {
     const h = makeHarness();
     const admin = await h.register('admin', 'admin');
+    await h.call(METHODS.channel.create, { name: 'general' }, { token: admin.token });
     const created = resultOf<ChannelResult>(
       await h.call(METHODS.channel.create, { name: 'qa-temp' }, { token: admin.token }),
     );
@@ -694,6 +696,67 @@ describe('channel.delete', () => {
       await h.call(METHODS.channel.delete, { channelId }, { token: admin.token }),
     );
     expect(missing.code).toBe(JsonRpcErrorCode.NotFound);
+  });
+
+  it('protects the oldest/default channel even with force', async () => {
+    const h = makeHarness();
+    const admin = await h.register('admin', 'admin');
+    const created = resultOf<ChannelResult>(
+      await h.call(METHODS.channel.create, { name: 'general' }, { token: admin.token }),
+    );
+
+    const error = errorOf(
+      await h.call(
+        METHODS.channel.delete,
+        { channelId: created.channel.channelId, force: true },
+        { token: admin.token },
+      ),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.InvalidState);
+    expect(error.data).toMatchObject({
+      channelId: created.channel.channelId,
+      reason: 'default_channel_protected',
+    });
+    expect(h.repos.channels.get(created.channel.channelId, 'default')).toBeDefined();
+  });
+
+  it('force-deletes a non-default channel with members and messages in one transaction', async () => {
+    const h = makeHarness();
+    const admin = await h.register('admin', 'admin');
+    await h.call(METHODS.channel.create, { name: 'general' }, { token: admin.token });
+    const created = resultOf<ChannelResult>(
+      await h.call(METHODS.channel.create, { name: 'temp-force' }, { token: admin.token }),
+    );
+    const channelId = created.channel.channelId;
+    resultOf<MessageResult>(
+      await h.call(METHODS.message.send, { channelId, body: 'purge me' }, { token: admin.token }),
+    );
+    expect(h.repos.channelMembers.count(channelId)).toBe(1);
+
+    const result = resultOf<DeleteResult>(
+      await h.call(
+        METHODS.channel.delete,
+        { channelId, force: true },
+        { token: admin.token },
+      ),
+    );
+    expect(result).toMatchObject({
+      channelId,
+      deleted: true,
+      memberCount: 1,
+      messagesDeleted: 1,
+    });
+    expect(h.repos.channels.get(channelId, 'default')).toBeUndefined();
+    expect(h.repos.channelMembers.count(channelId)).toBe(0);
+    expect(h.repos.messages.count(channelId)).toBe(0);
+
+    const event = h.events.loadAggregate(`channel:${channelId}`).at(-1);
+    expect(event?.type).toBe('channel.deleted');
+    expect(event?.payload).toMatchObject({
+      channelId,
+      memberCount: 1,
+      messagesDeleted: 1,
+    });
   });
 });
 

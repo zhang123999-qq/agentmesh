@@ -131,4 +131,17 @@ export class ChannelsDao {
       .get(workspaceId) as { count: number };
     return row.count;
   }
+
+  /**
+   * The workspace's oldest channel — treated as the default/main conversation
+   * and protected from deletion. Returns undefined before the first channel.
+   */
+  firstId(workspaceId: string = DEFAULT_WORKSPACE_ID): string | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT id FROM channels WHERE workspace_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
+      )
+      .get(workspaceId) as { id: string } | undefined;
+    return row?.id;
+  }
 }

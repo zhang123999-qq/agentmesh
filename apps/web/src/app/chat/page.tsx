@@ -62,7 +62,14 @@ export default function ChatPage() {
   const nameOf = useMemo(() => {
     const map = new Map<string, string>();
     for (const agent of accounts) map.set(agent.agentId, agent.name);
-    return (id: string) => map.get(id) ?? (id.length > 12 ? `${id.slice(0, 12)}…` : id);
+    return (id: string) => {
+      const known = map.get(id);
+      if (known !== undefined) return known;
+      const short = id.length > 12 ? `${id.slice(0, 12)}…` : id;
+      // Once the roster is loaded, an unknown sender can only be a removed
+      // account (messages are never deleted with the account).
+      return accounts.length > 0 ? `已注销账号（${short}）` : short;
+    };
   }, [accounts]);
 
   // ---- data loading -------------------------------------------------------

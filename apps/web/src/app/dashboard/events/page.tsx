@@ -32,6 +32,9 @@ const NOTIFICATION_TYPES: string[] = [
 const DOMAIN_ONLY_TYPES: string[] = [
   'account.registered',
   'account.authenticated',
+  'account.disabled',
+  'account.secret_reset',
+  'agent.deleted',
   'channel.created',
   'channel.member.joined',
   'channel.member.left',

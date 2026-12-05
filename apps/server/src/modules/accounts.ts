@@ -45,6 +45,7 @@ import {
   JsonRpcErrorCode,
   METHODS,
   ProtocolError,
+  agentDeleteParamsSchema,
   agentDisableParamsSchema,
   agentRefreshParamsSchema,
   agentResetSecretParamsSchema,
@@ -56,7 +57,9 @@ import type {
   Account,
   AccountsDao,
   AgentMeshDatabase,
+  ChannelMembersDao,
   RefreshTokensDao,
+  TasksDao,
   WorkspacesDao,
 } from '@agentmesh/store';
 import { withTransaction } from '@agentmesh/store';
@@ -109,6 +112,10 @@ export interface AccountsModuleOptions {
   readonly registerLimiter?: RegistrationLimiter;
   /** Tenant registry for invite redemption, quota and disabled checks (US-025). */
   readonly workspaces?: WorkspacesDao;
+  /** Membership store used by `agent.delete` to cascade channel edges. */
+  readonly members?: ChannelMembersDao;
+  /** Task store used by `agent.delete` to detach unfinished assignments. */
+  readonly tasks?: TasksDao;
   /** Account id generator (tests inject a deterministic one). */
   readonly idFactory?: () => string;
   /** Injectable clock for deterministic timestamps. */
@@ -126,6 +133,12 @@ export interface AccountsModuleOptions {
    * socket (and the channel pushes flowing to it) until the token expires.
    */
   readonly onAccountDisabled?: (agentId: string, workspaceId: string) => void;
+  /**
+   * Called after `agent.delete` succeeds so the transport drops any live
+   * sockets of the removed account (the credential row is gone; a lingering
+   * socket must not keep receiving channel pushes).
+   */
+  readonly onAccountDeleted?: (agentId: string, workspaceId: string) => void;
   /**
    * Called after `agent.resetSecret` succeeds for *another* account, so the
    * transport can drop that account's live sockets (their JWT is superseded and
@@ -500,6 +513,8 @@ export class AccountsService {
   readonly #registerMode: RegisterMode;
   readonly #refreshTokens: RefreshTokensDao | undefined;
   readonly #refreshTtlSeconds: number;
+  readonly #members: ChannelMembersDao | undefined;
+  readonly #tasks: TasksDao | undefined;
 
   constructor(options: AccountsModuleOptions) {
     this.#db = options.db;
@@ -522,6 +537,8 @@ export class AccountsService {
     this.#registerMode = options.registerMode ?? 'open';
     this.#refreshTokens = options.refreshTokens;
     this.#refreshTtlSeconds = options.refreshTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
+    this.#members = options.members;
+    this.#tasks = options.tasks;
   }
 
   /** The authenticate throttler (exposed for diagnostics/tests). */
@@ -1054,6 +1071,96 @@ export class AccountsService {
   }
 
   /**
+   * Physically remove a disabled account (`agent.delete`, admin-only).
+   *
+   * Safety: an admin can never delete themselves (that would strand the last
+   * operator), and an enabled account must be disabled first — deletion is a
+   * cleanup path for historical/test identities, not a way to bypass the
+   * suspension workflow.
+   *
+   * One transaction removes channel memberships, refresh tokens, unfinished
+   * task assignments and finally the account row. Messages and the append-only
+   * event log are intentionally untouched; historical messages render with a
+   * "deleted account" placeholder on the client. The `agent.deleted` event
+   * preserves the id/name and operator for audit.
+   */
+  delete(
+    input: { readonly agentId: string },
+    actor: AuthContext,
+    workspaceId: string = this.#workspaceId,
+  ): {
+    agentId: string;
+    agentName: string;
+    deletedAt: number;
+    channelMembershipsRemoved: number;
+    refreshTokensRemoved: number;
+    tasksUnassigned: number;
+    seq: number;
+  } {
+    requireRole({ auth: actor }, ADMIN_ROLES);
+    const target = this.#accounts.get(input.agentId, workspaceId);
+    if (target === undefined) {
+      throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+    }
+    if (target.id === actor.agentId) {
+      throw new ProtocolError(
+        JsonRpcErrorCode.InvalidState,
+        'cannot delete your own account',
+        { agentId: target.id, reason: 'cannot_delete_self' },
+      );
+    }
+    if (target.disabledAt === null) {
+      throw new ProtocolError(
+        JsonRpcErrorCode.InvalidState,
+        'account is still enabled; disable it before deleting',
+        {
+          agentId: target.id,
+          reason: 'agent_not_disabled',
+          hint: 'call agent.disable first',
+        },
+      );
+    }
+
+    const deletedAt = this.#clock();
+    const result = withTransaction(this.#db, () => {
+      const channelMembershipsRemoved =
+        this.#members?.deleteByAgent(target.id, target.workspaceId) ?? 0;
+      const refreshTokensRemoved =
+        this.#refreshTokens?.deleteAllForAgent(target.id, target.workspaceId) ?? 0;
+      const tasksUnassigned =
+        this.#tasks?.clearAssigneeForAgent(target.id, target.workspaceId, deletedAt) ?? 0;
+      if (!this.#accounts.delete(target.id, target.workspaceId)) {
+        throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+      }
+      const event = this.#events.append({
+        aggregateId: aggregateIdOf('account', target.id),
+        type: 'agent.deleted',
+        payload: {
+          agentId: target.id,
+          agentName: target.name,
+          deletedBy: actor.agentId,
+          deletedAt,
+        },
+        ts: deletedAt,
+        workspaceId: target.workspaceId,
+      });
+      return {
+        channelMembershipsRemoved,
+        refreshTokensRemoved,
+        tasksUnassigned,
+        seq: event.seq,
+      };
+    });
+
+    return {
+      agentId: target.id,
+      agentName: target.name,
+      deletedAt,
+      ...result,
+    };
+  }
+
+  /**
    * Rotate an account secret (`agent.resetSecret`, admin-only).
    *
    * This is the recovery path that makes `Agent ID + Secret` a first-class
@@ -1359,6 +1466,45 @@ export function registerAccountsModule(
       return { disabled: true as const, ...result };
     },
     { description: 'Suspend an account — blocks login, refresh and every request' },
+  );
+
+  registry.registerHandler(
+    METHODS.agent.delete,
+    async (ctx, params) => {
+      const auth = requireRole(ctx, ADMIN_ROLES);
+      const parsed = agentDeleteParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'agent.delete params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = service.delete(parsed.data, auth, ctx.workspaceId);
+      ctx.logger.info({
+        agentId: result.agentId,
+        byAgentId: auth.agentId,
+        channelMembershipsRemoved: result.channelMembershipsRemoved,
+        refreshTokensRemoved: result.refreshTokensRemoved,
+        tasksUnassigned: result.tasksUnassigned,
+        msg: 'account.deleted',
+      });
+      // Best-effort: the row is gone, so a transport failure must not turn a
+      // completed deletion into an error reply.
+      if (options.onAccountDeleted !== undefined) {
+        try {
+          options.onAccountDeleted(result.agentId, ctx.workspaceId);
+        } catch (error) {
+          ctx.logger.warn({
+            agentId: result.agentId,
+            err: error instanceof Error ? error.message : String(error),
+            msg: 'account.deleted.kick_failed',
+          });
+        }
+      }
+      return { deleted: true as const, ...result };
+    },
+    { description: 'Permanently delete a disabled account and its live credentials' },
   );
 
   registry.registerHandler(

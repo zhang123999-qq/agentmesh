@@ -72,6 +72,12 @@ export const DOMAIN_ONLY_EVENT_TYPES = [
    * learns about it by being logged out.
    */
   'account.secret_reset',
+  /**
+   * Admin-only physical cleanup of a disabled account. The row is gone, but
+   * this append-only event preserves who removed it and the display name for
+   * historical audit readers. Messages/events stay intact.
+   */
+  'agent.deleted',
   'channel.created',
   'channel.member.joined',
   'channel.member.left',
@@ -354,6 +360,18 @@ export const accountSecretResetPayloadSchema = z.object({
 });
 export type AccountSecretResetPayload = z.infer<typeof accountSecretResetPayloadSchema>;
 
+/**
+ * Written by `agent.delete`. The `agents` row is physically gone; this event
+ * keeps the identity readable for audit and historical message placeholders.
+ */
+export const agentDeletedPayloadSchema = z.object({
+  agentId: z.string().min(1),
+  agentName: z.string().min(1),
+  deletedBy: z.string().min(1),
+  deletedAt: z.number().int().nonnegative(),
+});
+export type AgentDeletedPayload = z.infer<typeof agentDeletedPayloadSchema>;
+
 // ---------------------------------------------------------------------------
 // Channel / message / task (domain-only) event payloads
 // ---------------------------------------------------------------------------
@@ -530,6 +548,7 @@ export const domainEventPayloadSchemas = {
   'account.authenticated': accountAuthenticatedPayloadSchema,
   'account.disabled': accountDisabledPayloadSchema,
   'account.secret_reset': accountSecretResetPayloadSchema,
+  'agent.deleted': agentDeletedPayloadSchema,
   'channel.created': channelCreatedPayloadSchema,
   'channel.member.joined': channelMemberJoinedPayloadSchema,
   'channel.member.left': channelMemberLeftPayloadSchema,

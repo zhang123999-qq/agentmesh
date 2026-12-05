@@ -142,6 +142,14 @@ export class RefreshTokensDao {
     return row.n;
   }
 
+  /** Remove every refresh row of an account (physical account deletion). */
+  deleteAllForAgent(agentId: string, workspaceId: string = DEFAULT_WORKSPACE_ID): number {
+    const result = this.db
+      .prepare('DELETE FROM refresh_tokens WHERE agent_id = ? AND workspace_id = ?')
+      .run(agentId, workspaceId);
+    return result.changes;
+  }
+
   /** Drop rows that can never be spent again (expired and not already pruned). */
   pruneExpired(now: number = Date.now()): number {
     const result = this.db

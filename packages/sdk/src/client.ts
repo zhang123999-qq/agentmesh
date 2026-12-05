@@ -16,6 +16,8 @@ import {
   type AccountAuthenticatedPayload,
   type AccountRegisteredPayload,
   type AccountSecretResetPayload,
+  type AgentDeleteParams,
+  type AgentDeleteResult,
   type AgentDisableParams,
   type AgentDisableResult,
   type AgentResetSecretParams,
@@ -564,6 +566,17 @@ export class AgentMeshClient {
    */
   disableAgent(params: AgentDisableParams): Promise<AgentDisableResult> {
     return this.#request(METHODS.agent.disable, params);
+  }
+
+  /**
+   * Permanently delete a disabled account (`agent.delete`, platform admin only).
+   *
+   * The account must already be disabled and cannot be the caller. Channel
+   * memberships, refresh tokens and unfinished task assignments are removed in
+   * the same transaction; messages and audit events stay intact.
+   */
+  deleteAgent(params: AgentDeleteParams): Promise<AgentDeleteResult> {
+    return this.#request(METHODS.agent.delete, params);
   }
 
   /**

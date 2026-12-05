@@ -753,6 +753,13 @@ describe('ws live push', () => {
 
   it('system.subscribe opts one socket into matching domain-only pushes', async () => {
     const harness = await startHarness({ ws: { livePush: true } });
+    // Production rejects tokens for unknown accounts; keep the hand-signed
+    // audit token backed by a real row.
+    harness.app.store?.repos.accounts.create({
+      id: 'agt_audit',
+      name: 'audit-admin',
+      role: 'admin',
+    });
     const adminToken = await harness.app.tokens.sign({
       agentId: 'agt_audit',
       role: 'admin',

@@ -320,6 +320,27 @@ export class TasksDao {
     return result.changes > 0;
   }
 
+  /**
+   * Detach a deleted account from every unfinished task. Completed/failed/
+   * cancelled tasks keep their assignee as a historical fact.
+   */
+  clearAssigneeForAgent(
+    agentId: string,
+    workspaceId: string = DEFAULT_WORKSPACE_ID,
+    updatedAt: number = Date.now(),
+  ): number {
+    const result = this.db
+      .prepare(
+        `UPDATE tasks
+            SET assignee = NULL, updated_at = ?
+          WHERE workspace_id = ?
+            AND assignee = ?
+            AND status IN ('draft', 'open', 'bidding', 'awarded', 'in_progress', 'review')`,
+      )
+      .run(updatedAt, workspaceId, agentId);
+    return result.changes;
+  }
+
   count(options: { workspaceId?: string; status?: TaskStatus | readonly TaskStatus[] } = {}): number {
     const where: string[] = ['workspace_id = ?'];
     const params: SqlValue[] = [options.workspaceId ?? DEFAULT_WORKSPACE_ID];

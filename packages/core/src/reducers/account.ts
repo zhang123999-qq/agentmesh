@@ -68,6 +68,9 @@ export const accountReducer: Reducer<AccountState> = (state, event: CoreEvent) =
         secretHash: readString(payload, 'secretHash') ?? next.secretHash,
       };
     }
+    case 'agent.deleted': {
+      return { ...next, exists: false };
+    }
     case 'account.authenticated': {
       return {
         ...next,

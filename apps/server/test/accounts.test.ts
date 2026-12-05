@@ -752,6 +752,7 @@ describe('HTTP transport wiring', () => {
     expect(app.registry.listMethods()).toEqual([
       METHODS.agent.authenticate,
       // P1: suspension + one-shot invites register alongside the account module.
+      METHODS.agent.delete,
       METHODS.agent.disable,
       METHODS.agent.list,
       // v13: silent re-auth (refresh-token rotation).

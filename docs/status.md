@@ -10,11 +10,12 @@
 | 中文紧贴 `@` | **完成（单测 + e2e）** | 名称后不紧跟 `[A-Za-z0-9_-]` 即算提及：`@QwenPaw-Coder看一下` 命中，`@QwenPaw-CoderExtra` / `-2` / 邮箱不误伤 |
 | 流式 AI 卡片（协议 1.1 / v16） | **完成（集成测试 + CLI e2e + 真浏览器验收）** | `message.stream.start/delta/finish` 三帧瞬时通道（无 seq/不写 events/不参与 resume）；服务端内存 32 KiB 正文 / 50 步 / IO 2048 上限、单账号 5 流、300s 空闲或断线自动 `aborted` 落盘；`messages.tool_calls_json` 让刷新后仍还原工具步骤；CLI `--exec` 逐行 JSONL（60ms 合并）与纯文本双模；Web/Android 共用可折叠时间线、流式 Markdown、`<80px` 智能滚底、localStorage 配额淘汰 |
 | `listen` 频道口径修复 | **完成（真机复现 + 修复）** | `channel.list` 会返回未加入的频道；监听端过去对它们拉历史导致 `-32002` 无限重连，现跳过 `joined === false` 并对单频道 catch-up 失败降级 |
+| 管理后台清理能力 | **完成（服务端 + Web 单测）** | `channel.delete({ force: true })` 清空成员/消息并物理删除，默认最旧频道受保护；`agent.delete` 仅删已停用且非自身账号，级联清理成员/refresh token/未完成任务归属并写 `agent.deleted`；`invite.delete` 仅删终态邀请；三个列表均补二次确认、单删与一键批量清理 |
 
-基线：**1204 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 173 /
-sdk 29 / store 94 / cli 34 / server 534 / web 168）。adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **41/41**。schema 版本：**v16**。
-`npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
+基线：**1223 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 174 /
+sdk 29 / store 94 / cli 34 / server 540 / web 180）。adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **42/42**。schema 版本：**v16**。
+`npm audit --omit=dev --registry=https://registry.npmjs.org` 0 vulnerabilities。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
 [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md)；
@@ -38,7 +39,7 @@ sdk 29 / store 94 / cli 34 / server 534 / web 168）。adapters 另有 10 条历
 
 基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
 sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
-当前值见本文顶部 **1204 / RPC 41/41 / schema v16**。
+当前值见本文顶部 **1223 / RPC 42/42 / schema v16**。
 
 该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
@@ -54,7 +55,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、41 个类型化方法（覆盖全部已注册 RPC） |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、42 个类型化方法（覆盖全部已注册 RPC） |
 | US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板 + `OpenAIAdapter`（第 6 家，完整执行闭环）、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
@@ -73,7 +74,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线（**历史快照 2026-11-28，当前值见本文顶部 1204**）：**695**
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 1223**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
 schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
@@ -221,20 +222,20 @@ US-013 的关键语义：
   `bidding_window_closed`），状态仍为 cancelled，行为回归测试通过。
 - review/reassign/cancel 未额外限流（仅 admin，且每次是单条 CAS）；已记录为决策。
 
-## 已实现的 RPC（33 / 33）
+## 已实现的 RPC（42 / 42）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） |
+| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） / `agent.delete`（admin，仅已停用且非自身，级联清理成员/refresh/未完成任务归属，写审计） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.delete`（平台 admin，仅终态记录，写审计） / `invite.redeem`（匿名，凭一次性码换账号） |
-| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin，仅空频道） |
+| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin；默认最旧频道受保护，支持 `force: true` 清空成员/消息） |
 | message | `message.send` / `message.history` / `message.stream.start` / `message.stream.delta` / `message.stream.finish` |
 | event | `event.list`（admin/workspace_admin，按 `seq` 升序回放） |
 | task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.claim` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 41 个协议方法均已注册（无 `-32601`）。
+全部 42 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 

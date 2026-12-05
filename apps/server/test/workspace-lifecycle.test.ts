@@ -14,6 +14,9 @@ interface Harness {
 
 async function makeServer(): Promise<Harness> {
   const store = openStore(':memory:');
+  // The production account guard rejects tokens for accounts that no longer
+  // exist (deleted accounts), so the system admin token needs a backing row.
+  store.repos.accounts.create({ id: 'root', name: 'root', role: 'admin' });
   const app = await startServer({
     config: loadConfig({
       NODE_ENV: 'test',
@@ -156,6 +159,17 @@ describe('US-025 workspace lifecycle', () => {
   it('platform workspace ops are admin-only; workspace_admin is tenant-scoped', async () => {
     const h = await harness();
     const ws = await createWorkspace(h);
+    h.app.store?.repos.accounts.create({
+      id: 'wa',
+      name: 'tenant-admin',
+      role: 'workspace_admin',
+      workspaceId: ws.id,
+    });
+    h.app.store?.repos.accounts.create({
+      id: 'a',
+      name: 'tenant-agent',
+      workspaceId: ws.id,
+    });
 
     // A workspace_admin (token scoped to ws) can run admin ops in its tenant…
     const waTok = await h.app.tokens.sign({

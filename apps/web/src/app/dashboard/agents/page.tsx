@@ -1,8 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AgentRowActions } from '@/components/agent-row-actions';
 import { InviteRowActions } from '@/components/invite-row-actions';
 import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
+import {
+  cleanupDisabledAgents,
+  deleteAgentAndRefresh,
+  deletableAgents,
+} from '@/lib/agent-maintenance';
 import {
   cleanupInactiveInvites,
   deleteInviteAndRefresh,
@@ -39,13 +45,15 @@ interface ChannelOption {
 }
 
 export default function AgentsPage() {
-  const { client, agentId: signedInAs } = useSdk();
+  const { client, agentId: signedInAs, isAdmin } = useSdk();
   const { showToast } = useToast();
 
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [loading, setLoading] = useState(false);
+  const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
+  const [cleaningAgents, setCleaningAgents] = useState(false);
   const [deletingInviteId, setDeletingInviteId] = useState<string | null>(null);
   const [cleaningInvites, setCleaningInvites] = useState(false);
 
@@ -103,6 +111,11 @@ export default function AgentsPage() {
   const activeCount = useMemo(
     () => agents.filter((agent) => !agent.disabledAt).length,
     [agents],
+  );
+
+  const cleanableAgents = useMemo(
+    () => deletableAgents(agents, signedInAs, isAdmin),
+    [agents, signedInAs, isAdmin],
   );
 
   const activePreset = presetOf(preset);
@@ -246,6 +259,64 @@ export default function AgentsPage() {
     }
   };
 
+  const handleDeleteAgent = async (agent: AgentRow) => {
+    if (!client || deletingAgentId !== null) return;
+    if (
+      !window.confirm(
+        `确定永久删除已停用账号 "${agent.name}"（${agent.agentId}）吗？其频道成员关系、刷新令牌和未完成任务绑定会被清理，历史消息保留。此操作不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingAgentId(agent.agentId);
+    try {
+      await deleteAgentAndRefresh({
+        client,
+        agentId: agent.agentId,
+        onDeleted: (agentId) =>
+          setAgents((prev) => prev.filter((item) => item.agentId !== agentId)),
+        reload: load,
+      });
+      showToast(`已删除账号 ${agent.name}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '删除账号失败', 'error');
+    } finally {
+      setDeletingAgentId(null);
+    }
+  };
+
+  const handleCleanupAgents = async () => {
+    if (!client || cleaningAgents || cleanableAgents.length === 0) return;
+    if (
+      !window.confirm(
+        `将永久删除 ${cleanableAgents.length} 个已停用账号。其频道成员关系、刷新令牌和未完成任务绑定会被清理，历史消息保留。继续？`,
+      )
+    ) {
+      return;
+    }
+    setCleaningAgents(true);
+    try {
+      const result = await cleanupDisabledAgents({
+        client,
+        agentIds: cleanableAgents.map((agent) => agent.agentId),
+        onDeleted: (agentId) =>
+          setAgents((prev) => prev.filter((item) => item.agentId !== agentId)),
+        reload: load,
+      });
+      if (result.deleted === 0 && result.failed > 0) {
+        showToast('清理失败，请稍后重试', 'error');
+      } else if (result.failed > 0) {
+        showToast(`已清理 ${result.deleted} 个，${result.failed} 个失败`, 'warning');
+      } else {
+        showToast(`已清理 ${result.deleted} 个已停用账号`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '清理已停用账号失败', 'error');
+    } finally {
+      setCleaningAgents(false);
+    }
+  };
+
   /**
    * Rotate a secret — the recovery path for a lost phone or a wiped browser,
    * without an invite code. The server revokes every JWT minted before the call
@@ -327,25 +398,15 @@ export default function AgentsPage() {
             )}
           </td>
           <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-            <button
-              className="btn btn-ghost"
-              style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
-              onClick={() => setResetTarget(agent)}
-              title="重置密钥：旧密钥、旧 JWT 与该账号所有 refreshToken 立即作废"
-            >
-              重置密钥
-            </button>
-            {agent.disabledAt ? null : agent.agentId === signedInAs ? (
-              <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>当前账号</span>
-            ) : (
-              <button
-                className="btn btn-danger"
-                style={{ fontSize: 11, padding: '4px 8px' }}
-                onClick={() => handleDisable(agent)}
-              >
-                停用
-              </button>
-            )}
+            <AgentRowActions
+              agent={agent}
+              signedInAs={signedInAs}
+              isAdmin={isAdmin}
+              deleting={deletingAgentId === agent.agentId}
+              onReset={() => setResetTarget(agent)}
+              onDisable={() => handleDisable(agent)}
+              onDelete={() => handleDeleteAgent(agent)}
+            />
           </td>
         </tr>
       ))
@@ -437,7 +498,31 @@ export default function AgentsPage() {
       </div>
 
       <div className="card" style={{ marginBottom: 24, overflow: 'auto' }}>
-        <div style={{ padding: '16px 16px 0', fontSize: 13, fontWeight: 600 }}>账号</div>
+        <div
+          style={{
+            padding: '16px 16px 0',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600 }}>账号</span>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: 11, padding: '4px 10px' }}
+              disabled={cleanableAgents.length === 0 || cleaningAgents}
+              title="批量删除所有已停用且非当前登录的账号"
+              onClick={handleCleanupAgents}
+            >
+              {cleaningAgents
+                ? '清理中...'
+                : `一键清理已停用账号${cleanableAgents.length > 0 ? `（${cleanableAgents.length}）` : ''}`}
+            </button>
+          ) : null}
+        </div>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border)' }}>
@@ -483,7 +568,7 @@ export default function AgentsPage() {
           >
             {cleaningInvites
               ? '清理中...'
-              : `清理失效记录${inactiveInvites.length > 0 ? `（${inactiveInvites.length}）` : ''}`}
+              : `一键清理失效记录${inactiveInvites.length > 0 ? `（${inactiveInvites.length}）` : ''}`}
           </button>
         </div>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>

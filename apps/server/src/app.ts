@@ -268,11 +268,19 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
     workspaceId: 'default',
     tokenVerifier: (token) => tokens.verify(token),
     // `agent.disable` (P1): a suspended account is rejected on its next
-    // request even while it still holds an unexpired token. This guard sees
-    // both transports — HTTP bearer tokens and sockets authenticated at
-    // upgrade — so no third enforcement point is needed.
+    // request even while it still holds an unexpired token. `agent.delete`
+    // removes the row outright, so a missing account must be rejected too —
+    // otherwise a deleted account's unexpired access JWT would keep working
+    // until natural expiry. This guard sees both transports — HTTP bearer
+    // tokens and sockets authenticated at upgrade.
     accountGuard: (auth) => {
-      if (options.store?.repos.accounts.isDisabled(auth.agentId) === true) {
+      const account = options.store?.repos.accounts.get(auth.agentId, auth.workspaceId);
+      if (options.store !== undefined && account === undefined) {
+        throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account no longer exists', {
+          reason: 'account_not_found',
+        });
+      }
+      if (account?.disabledAt != null) {
         throw new ProtocolError(JsonRpcErrorCode.Forbidden, 'account is disabled', {
           reason: 'account_disabled',
         });
@@ -346,6 +354,8 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           registerMode: config.registerMode,
           workspaces: store.repos.workspaces,
           refreshTokens: store.repos.refreshTokens,
+          members: store.repos.channelMembers,
+          tasks: store.repos.tasks,
           refreshTtlSeconds: config.refreshTokenTtlSeconds,
           authRateLimit: {
             maxFailedAttempts: config.authMaxFailedAttempts,
@@ -356,6 +366,9 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           // time anyone calls `agent.disable` the decoration is in place.
           onAccountDisabled: (agentId: string) => {
             (app as { ws?: WsGateway }).ws?.terminateSessionsByAgent(agentId);
+          },
+          onAccountDeleted: (agentId: string) => {
+            (app as { ws?: WsGateway }).ws?.terminateSessionsByAgent(agentId, 'account_deleted');
           },
           // `agent.resetSecret`: the target's JWT is superseded and its refresh
           // rows are gone, so its live sockets must go too. A self-reset never

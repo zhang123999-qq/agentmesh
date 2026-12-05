@@ -236,12 +236,14 @@ export interface ListChannelsParams {
 
 export interface DeleteChannelParams {
   readonly channelId: string;
+  /** Admin force-clean: evict all members and delete messages in one transaction. */
+  readonly force?: boolean;
 }
 
 export interface DeleteChannelResult {
   readonly channelId: string;
   readonly deleted: true;
-  readonly memberCount: 0;
+  readonly memberCount: number;
   readonly messagesDeleted: number;
   /** `seq` of the `channel.deleted` audit event. */
   readonly seq: number;

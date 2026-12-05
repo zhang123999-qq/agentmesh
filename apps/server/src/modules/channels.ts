@@ -167,8 +167,8 @@ export interface LeaveChannelResult {
 export interface DeleteChannelResult {
   readonly channelId: string;
   readonly deleted: true;
-  /** Always zero: a non-empty channel is rejected before deletion. */
-  readonly memberCount: 0;
+  /** Members removed in the same transaction (0 for a normal empty delete). */
+  readonly memberCount: number;
   readonly messagesDeleted: number;
   /** `seq` of the `channel.deleted` audit event (outlives the channel row). */
   readonly seq: number;
@@ -331,6 +331,14 @@ function channelNotEmpty(channelId: string, memberCount: number): ProtocolError 
   );
 }
 
+function defaultChannelProtected(channelId: string): ProtocolError {
+  return new ProtocolError(
+    JsonRpcErrorCode.InvalidState,
+    'The default main channel cannot be deleted',
+    { channelId, reason: 'default_channel_protected' },
+  );
+}
+
 function readOptionalSeq(
   input: Record<string, unknown>,
   field: string,
@@ -340,6 +348,16 @@ function readOptionalSeq(
   if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
     throw invalidParams(`${field} must be a non-negative integer`, field);
   }
+  return raw;
+}
+
+function readOptionalBoolean(
+  input: Record<string, unknown>,
+  field: string,
+): boolean | undefined {
+  const raw = input[field];
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'boolean') throw invalidParams(`${field} must be a boolean`, field);
   return raw;
 }
 
@@ -619,32 +637,36 @@ export class ChannelsService {
   // ------------------------------------------------------------------ delete
 
   /**
-   * Physically remove an empty channel.
+   * Physically remove a channel.
    *
-   * This is the operator cleanup path for throwaway/test channels. The guard is
-   * intentionally strict: **any** remaining member (including the caller) blocks
-   * the delete with `channel_not_empty`. Messages and membership edges are
-   * removed in the same transaction, then one `channel.deleted` audit event is
-   * appended — the event log is append-only, so the deletion remains provable
-   * after the channel row is gone.
+   * The workspace's oldest channel is the protected main conversation. Any
+   * other channel can be removed when empty, or when an admin passes
+   * `force: true`: remaining members and every message are purged in the same
+   * transaction, then one `channel.deleted` audit event is appended.
    */
   delete(
-    input: { readonly channelId: string },
+    input: { readonly channelId: string; readonly force?: boolean },
     actor: AuthContext,
     workspaceId: string = this.#workspaceId,
   ): DeleteChannelResult {
     requireRole({ auth: actor }, ['admin']);
     const channel = this.#requireChannel(input.channelId, workspaceId);
+    if (this.#channels.firstId(channel.workspaceId) === channel.id) {
+      throw defaultChannelProtected(channel.id);
+    }
+
     const memberCount = this.#members.count(channel.id, channel.workspaceId);
-    if (memberCount > 0) throw channelNotEmpty(channel.id, memberCount);
+    if (memberCount > 0 && input.force !== true) {
+      throw channelNotEmpty(channel.id, memberCount);
+    }
 
     const deletedAt = this.#clock();
     const result = withTransaction(this.#db, () => {
+      const removedMembers = this.#members.deleteByChannel(channel.id, channel.workspaceId);
       const messagesDeleted = this.#messages.deleteByChannel(
         channel.id,
         channel.workspaceId,
       );
-      this.#members.deleteByChannel(channel.id, channel.workspaceId);
       const removed = this.#channels.delete(channel.id, channel.workspaceId);
       if (!removed) throw notFoundChannel(channel.id);
       const event = this.#events.append({
@@ -655,19 +677,19 @@ export class ChannelsService {
           name: channel.name,
           deletedBy: actor.agentId,
           deletedAt,
-          memberCount: 0,
+          memberCount: removedMembers,
           messagesDeleted,
         },
         ts: deletedAt,
         workspaceId: channel.workspaceId,
       });
-      return { messagesDeleted, seq: event.seq };
+      return { removedMembers, messagesDeleted, seq: event.seq };
     });
 
     return {
       channelId: channel.id,
       deleted: true,
-      memberCount: 0,
+      memberCount: result.removedMembers,
       messagesDeleted: result.messagesDeleted,
       seq: result.seq,
     };
@@ -1069,17 +1091,24 @@ export function registerChannelsModule(
       const auth = requireRole(ctx, ['admin']);
       const input = asParamsObject(params, METHODS.channel.delete);
       const channelId = readRequiredString(input, 'channelId', 128);
-      const result = service.delete({ channelId }, auth, ctx.workspaceId);
+      const force = readOptionalBoolean(input, 'force');
+      const result = service.delete(
+        { channelId, ...(force === undefined ? {} : { force }) },
+        auth,
+        ctx.workspaceId,
+      );
       ctx.logger.info({
         channelId,
         agentId: auth.agentId,
+        force: force === true,
+        memberCount: result.memberCount,
         messagesDeleted: result.messagesDeleted,
         seq: result.seq,
         msg: 'channel.deleted',
       });
       return result;
     },
-    { description: 'Delete an empty channel and its messages (admin only)' },
+    { description: 'Delete a channel and its messages (admin only; force evicts members)' },
   );
 
   registry.registerHandler(
