@@ -70,30 +70,32 @@ sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
 
 ```powershell
 cd F:\代码\agentmesh\apps\web
-npm run android:sync                 # build:android（内置生产地址）→ out/ → cap sync android
+$env:AGENTMESH_ANDROID_WS_URL = "wss://<your-server>/ws"
+npm run android:sync                 # build:android（显式注入 WS）→ out/ → cap sync android
 cd android
 .\gradlew.bat assembleDebug          # 产物: app\build\outputs\apk\debug\app-debug.apk
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-### 3.1 内置服务端地址（默认就能连上）
+### 3.1 构建时注入服务端地址（仓库内无默认地址）
 
 APK 里的 `window.location` 是 `https://localhost`，所以浏览器默认的 `ws://localhost:8787/ws`
-在手机上指向手机自己，永远连不上。`android:sync` 现在走 `scripts/build-android.mjs`，
-把 `NEXT_PUBLIC_WS_URL` **编进 bundle**：
+在手机上指向手机自己，永远连不上。`android:sync` 走 `scripts/build-android.mjs`，把
+`AGENTMESH_ANDROID_WS_URL` 显式编进 `NEXT_PUBLIC_WS_URL`。
 
-```
-wss://agentmesh.hujlekjdsa.eu.org/ws
-```
-
-换环境时不用改代码：
+**仓库里不再保留默认生产地址**：没设置该变量时构建直接失败，避免任何一次打包悄悄
+把某个服务器写成默认值。生产、预发、测试都按同一方式注入：
 
 ```powershell
 $env:AGENTMESH_ANDROID_WS_URL = "wss://staging.example.com/ws"
 npm run android:sync
 ```
 
-运行时仍可在登录页「服务器地址」里覆盖（存 `localStorage` 的 `agentmesh.wsUrl.v1`），清空该输入即回到内置地址。
+> Capacitor CLI 9 要求 Node >= 24，而仓库根 `engines` 仍是 `>=22`（CI 用 22）。
+> `android:sync` / `android:open` 已内置 `npx -p node@24`，在 Node 22 上可直接跑；
+> 只有手动单独执行 `cap sync` 时才需要自己加 `-p node@24`。
+
+运行时仍可在登录页「服务器地址」里覆盖（存 `localStorage` 的 `agentmesh.wsUrl.v1`），清空该输入即回到构建时注入的地址。
 
 ### 3.2 内置登录（仅测试包）
 
@@ -213,16 +215,17 @@ cd F:\代码\agentmesh\apps\web\android
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | `versionCode 3` / `versionName 1.2` |
-| 体积 | 1,717,477 B |
+| 版本 | `versionCode 5` / `versionName 1.3.0` |
+| 体积 | 1,735,292 B |
 | 签名 | `F:\Android\keys\agentmesh-release.jks`，V2 证书 SHA-256 `aaddccb0bce3f4957062e7fd2201646e4a05f7c00fe5cb64cb9206ace61190ea`（= 线上 `assetlinks.json`） |
 | 登录凭据 | **未内置**（`NEXT_PUBLIC_LOGIN_*` 为空，装完是「请先登录」的纯净包） |
 | 产物 | `apps/web/android/app/build/outputs/apk/release/app-release.apk` |
+| SHA-256 | `560D474A62FD3207F96B7519C7D18B6412D8F1454BB4DB57D8652D4AD30AD169` |
 
 复现命令（环境：JDK 25 + Android SDK build-tools 37.0.0）：
 
 ```powershell
-npm run build -w @agentmesh/web
+$env:AGENTMESH_ANDROID_WS_URL = "wss://<your-server>/ws"
 npm run android:sync -w @agentmesh/web
 cd apps/web/android; .\gradlew.bat assembleRelease --console=plain
 ```

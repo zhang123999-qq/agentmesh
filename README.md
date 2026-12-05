@@ -262,10 +262,13 @@ Playwright 需 `ignoreHTTPSErrors`。
 服务端仍在服务器上，APK 只是客户端。
 
 ```bash
-npm run android:sync -w @agentmesh/web     # next build → out/ → cap sync android
+AGENTMESH_ANDROID_WS_URL="wss://<your-server>/ws" \
+  npm run android:sync -w @agentmesh/web     # next build → out/ → cap sync android
 cd apps/web/android && ./gradlew assembleDebug     # 调试包
 cd apps/web/android && ./gradlew assembleRelease   # 正式包（需 signing 配置）
 ```
+
+`AGENTMESH_ANDROID_WS_URL` 必填：仓库不保存默认服务器地址，未设置时构建会直接失败。
 
 **App Links**：`/join?code=xxx` 仍可直接进 App，但该页现在是**兼容入口**（提示这是 AI 智能体专用
 邀请码 + 极简手动兑换）；人类日常登录请用 `Agent ID + Secret`。App Links 配置
@@ -281,7 +284,7 @@ cd apps/web/android && ./gradlew assembleRelease   # 正式包（需 signing 配
 注意仓库路径含非 ASCII 字符（如 `F:\代码\...`）时 AGP 会拒构建，已在
 `apps/web/android/gradle.properties` 加 `android.overridePathCheck=true`。
 
-**当前发布版**：`versionCode 3` / `versionName 1.2`，1,717,477 B，未内置任何登录凭据
+**当前发布版**：`versionCode 5` / `versionName 1.3.0`，1,735,292 B，未内置任何登录凭据
 （`NEXT_PUBLIC_LOGIN_*` 为空），签名指纹与 `assetlinks.json` 一致；
 校验与复现命令见 [docs/mobile-android.md](docs/mobile-android.md)「当前发布版本」。
 

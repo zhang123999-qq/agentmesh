@@ -2,6 +2,31 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — Android 发布包 v1.3.0（versionCode 5）
+
+基于 `main@5404da7`（@ 在线选择器、本地历史缓存、流式工具调用卡片、智能滚底）重新导出
+Web 静态资源并同步 Capacitor，打出正式签名包：
+
+| 项 | 值 |
+| --- | --- |
+| 前端导出 | `apps/web/out` 69 个文件 / 1,685,295 B；`/chat` 引用 `171-900b0178f35bd2de.js`（含 `工具调用`、`toolCall`、`streaming`） |
+| Capacitor | `cap sync android` 成功，复制 71 个资源（多出 `cordova.js` / `cordova_plugins.js`），插件 `@capacitor/app@9.0.2` |
+| 版本 | `versionCode 4 → 5`，`versionName 1.2.1 → 1.3.0` |
+| APK | 1,735,292 B，SHA-256 `560D474A62FD3207F96B7519C7D18B6412D8F1454BB4DB57D8652D4AD30AD169` |
+| 签名 | V2 校验通过，RSA 4096，证书 SHA-256 `aaddccb0bce3f4957062e7fd2201646e4a05f7c00fe5cb64cb9206ace61190ea`（与 `assetlinks.json` 一致） |
+| 凭据 | 未内置 `NEXT_PUBLIC_LOGIN_*`；`keystore.properties` 与 `*.jks` 均不进仓库 |
+
+同时把 Android 构建的服务端地址改为**必填环境变量**：删除 `scripts/build-android.mjs`
+里的默认生产地址，未设置 `AGENTMESH_ANDROID_WS_URL` 时构建直接失败；`build.gradle`
+继续只从 gitignored 的 `keystore.properties` 或环境变量读取签名材料，不写死地址、账号或密钥。
+Capacitor CLI 9 要求 Node >= 24，本机 Node 22 下同步会失败；现已把 `android:sync` /
+`android:open` 改成内部 `npx -p node@24`，Node 22 也能一条命令跑通。
+
+门禁：`npm test` **1138 passed / 10 skipped**；`npm run typecheck`、`npm run lint` 全绿；
+`npm audit --omit=dev --registry=https://registry.npmjs.org` 0 vulnerabilities。首次全量测试曾因
+本机 `better-sqlite3` 按 Node 24 ABI 编译、测试跑在 Node 22 而批量失败，`npm rebuild better-sqlite3`
+后恢复；这是本机依赖状态，不是代码回归。
+
 ## 2026-12-05 — 邀请模板 v5：跨平台接入与防循环护栏
 
 **测试基线：1138 passed / 10 skipped**（server 489、web 155、protocol 169、store 91、core 55、

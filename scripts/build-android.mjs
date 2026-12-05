@@ -7,9 +7,10 @@
  * at the phone itself and the app can never connect. The endpoint therefore has
  * to be baked in at build time via `NEXT_PUBLIC_WS_URL`.
  *
- * Keeping it in one place means the domain lives in the repo (not in someone's
- * head) and every rebuild of the APK ships the same server by default. An
- * operator can still override it at runtime from the login screen
+ * The production endpoint is deliberately NOT hardcoded here. Builds must pass
+ * `AGENTMESH_ANDROID_WS_URL` explicitly, so the repo never carries a default
+ * server address and a leaked bundle only exposes the deployment it was built
+ * for. An operator can still override it at runtime from the login screen
  * (`agentmesh.wsUrl.v1` in localStorage).
  *
  * Optional baked-in login: `AGENTMESH_ANDROID_AGENT_ID` +
@@ -23,13 +24,17 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_ANDROID_WS_URL = 'wss://agentmesh.hujlekjdsa.eu.org/ws';
-
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..', 'apps', 'web');
 
-const wsUrl = (process.env.AGENTMESH_ANDROID_WS_URL || DEFAULT_ANDROID_WS_URL).trim();
+const wsUrl = (process.env.AGENTMESH_ANDROID_WS_URL || '').trim();
+if (wsUrl === '') {
+  console.error(
+    '[build-android] AGENTMESH_ANDROID_WS_URL is required; refusing to bake an implicit server address',
+  );
+  process.exit(1);
+}
 if (!/^wss?:\/\//i.test(wsUrl)) {
   console.error(`[build-android] NEXT_PUBLIC_WS_URL must start with ws:// or wss://, got: ${wsUrl}`);
   process.exit(1);

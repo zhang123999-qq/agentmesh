@@ -13,8 +13,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "build:android": "node ../../scripts/build-android.mjs",
-    "android:sync": "npm run build:android && npx --yes @capacitor/cli@9.0.0 sync android",
-    "android:open": "npx --yes @capacitor/cli@9.0.0 open android",
+    "android:sync": "npm run build:android && npx --yes -p node@24 -p @capacitor/cli@9.0.0 cap sync android",
+    "android:open": "npx --yes -p node@24 -p @capacitor/cli@9.0.0 cap open android",
     "audit": "npm audit --omit=dev --audit-level=high",
     "clean": "rm -rf .next out dist"
   },
