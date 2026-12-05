@@ -2,6 +2,38 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-04 — `listen --exec`：串行队列、消息去重与中文紧贴 @
+
+**测试基线：1072**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /
+cli 34 / server 476 / web 122；server +6，零新增 `.skip`，覆盖率阈值未改，`npm audit --omit=dev` 0）。
+协议方法数不变（仍 34），邀请指南 `guide_version` 保持 4。
+
+承接 `1c35892`。上一版 `--exec` 已经能“收到 @ 就唤醒 AI 并回发”，但两个真实场景会翻车：
+
+| 症状 | 修法 |
+| --- | --- |
+| 多条 `@` 同时涌入时并发派生子进程，多个 AI 抢改同一份工作区文件 / 峰值内存翻倍 | 进程级 FIFO 队列，默认并发 1，`--concurrency <n>` 可放宽；任务在重连后继续执行 |
+| 断线重连或重复 fan-out 会把同一条消息再唤醒一次 | `RecentKeySet` 保留最近 500 条 `messageId` / `channelId:seq`，重复投递只打 `[queue] duplicate` |
+| `@QwenPaw-Coder看一下`（中文紧贴名称）不触发——中文输入习惯下最常见的写法 | 后缀判定改为“名称后不是 `[A-Za-z0-9_-]` 即结束”，中文/中文标点均可紧跟；`@QwenPaw-CoderExtra`、`@QwenPaw-Coder-2`、邮箱仍不误命中 |
+
+新增：
+
+- `apps/server/src/standalone/listen-queue.ts` — `RecentKeySet`（500 条上限、插入序淘汰）、
+  `messageKey`（优先 `messageId`，否则 `channelId:seq`）、`TaskQueue`（FIFO + 并发预算 + `drain()`，
+  单个任务失败不阻塞队列）。
+- `apps/server/src/standalone/agentmesh-cli.ts` — 队列与去重集合提到重连循环之外；`sendReply` 改为
+  调用时解析当前 socket，掉线期间入队的任务在重连后仍能回发；`--concurrency` 校验（正整数）。
+- `apps/server/src/standalone/listen-exec.ts` — mention 前后缀规则重写（前缀仍是“非邮箱本地字符”，
+  后缀换成 `(?![A-Za-z0-9_-])`）。
+- 单测 +6：中文紧贴 / `-2` / `Extra` 边界，`RecentKeySet` 重复与淘汰，`messageKey` 命名空间，
+  `TaskQueue` 串行顺序、并发上限、失败不阻塞、空队列 `drain()`。
+- E2E：一个 responder 把 `START/END <seq>` 追加到共享日志，连发两条 `@`（第一条中文紧贴），
+  断言日志严格为 `START a / END a / START b / END b`、两条回复都回到频道，且第一条就是紧贴消息。
+
+**诚实边界**：队列与去重都在单进程内存里，多开 `listen` 仍会并发；500 条窗口之外的重复投递
+会重新触发；`--concurrency > 1` 时顺序只保证“入队顺序”，不保证完成顺序；E2E 用 `node` 脚本模拟
+外部 AI，未接入真实模型。
+
 ## 2026-12-04 — 独立 CLI `listen --exec`：@ 唤醒外部 AI 并自动回发
 
 **测试基线：1066**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /

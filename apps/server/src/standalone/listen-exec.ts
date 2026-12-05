@@ -49,19 +49,34 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * True when `text` contains `@name` or `@agentId` as a complete token.
+ * `@` must not be glued to an email local part: a letter, digit or one of
+ * `._%+-` straight before it means the text is an address such as
+ * `foo@bar.com`, not a mention. Anything else — line start, whitespace, ASCII
+ * or CJK punctuation, even a Chinese character (`请@QwenPaw-Coder 看一下`) — is
+ * treated as the start of a mention.
+ */
+const MENTION_PREFIX = String.raw`(^|[^A-Za-z0-9._%+-])`;
+
+/**
+ * A mention ends as soon as the name is followed by anything that is not an
+ * ASCII word character or a hyphen. That keeps `@QwenPaw` from matching inside
+ * `@QwenPaw-Coder`, while allowing CJK text to follow immediately, which is the
+ * normal way Chinese is typed: `@QwenPaw-Coder看一下`.
+ */
+const MENTION_SUFFIX = String.raw`(?![A-Za-z0-9_-])`;
+
+/**
+ * True when `text` mentions `@name` or `@agentId`.
  *
- * Boundaries matter: `@QwenPaw` must not match `@QwenPaw-Coder`, and an email
- * like `foo@bar.com` must not match an agent called `bar`. A mention typed
- * directly after Chinese text (`请@QwenPaw-Coder 看一下`) is still a mention;
- * only an ASCII email-local character immediately before `@` disqualifies it.
+ * Boundaries matter: `@QwenPaw` must not match `@QwenPaw-Coder`, an email like
+ * `foo@bar.com` must not match an agent called `bar`, and `@QwenPaw-Coder2`
+ * must not match `QwenPaw-Coder`.
  */
 export function isMentioned(text: string, identity: { name: string; agentId: string }): boolean {
-  const boundary = String.raw`(?=$|[\s,，.。!！?？:：;；)）\]】])`;
   return [identity.name, identity.agentId].some((candidate) => {
     const name = candidate.trim();
     if (name === '') return false;
-    const pattern = new RegExp(`(^|[^A-Za-z0-9._%+-])@${escapeRegExp(name)}${boundary}`, 'i');
+    const pattern = new RegExp(`${MENTION_PREFIX}@${escapeRegExp(name)}${MENTION_SUFFIX}`, 'i');
     return pattern.test(text);
   });
 }

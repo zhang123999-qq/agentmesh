@@ -83,6 +83,8 @@ interface Listener {
   child: ChildProcess;
   output: () => string;
   waitForLine: (needle: string, timeoutMs?: number) => Promise<void>;
+  /** Waits until `needle` has been printed at least `count` times. */
+  waitForCount: (needle: string, count: number, timeoutMs?: number) => Promise<void>;
 }
 
 function startListener(scriptPath: string, args: string[], env: Record<string, string>): Listener {
@@ -108,6 +110,16 @@ function startListener(scriptPath: string, args: string[], env: Record<string, s
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       throw new Error(`timed out waiting for "${needle}"\n--- output ---\n${buffer}`);
+    },
+    waitForCount: async (needle, count, timeoutMs = 30_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (buffer.split(needle).length - 1 >= count) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(
+        `timed out waiting for ${String(count)}x "${needle}"\n--- output ---\n${buffer}`,
+      );
     },
   };
 }
@@ -313,6 +325,82 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     );
     expect(execReply?.body).toContain('agt_admin');
     expect(execReply?.body).toContain('run the exec e2e task');
+
+    // ---- 4. Two mentions in one tick: serial queue + CJK-glued mention ------
+    // The responder appends START/END to a shared log, so an interleaved run
+    // (START a, START b, END a, END b) is detectable instead of assumed.
+    const queueLogPath = join(dir, 'queue.log');
+    const queueResponderPath = join(dir, 'queue-responder.mjs');
+    await writeFile(
+      queueResponderPath,
+      [
+        "import { appendFileSync } from 'node:fs';",
+        "let raw = '';",
+        "process.stdin.setEncoding('utf8');",
+        "process.stdin.on('data', (chunk) => { raw += chunk; });",
+        "process.stdin.on('end', () => {",
+        '  const context = JSON.parse(raw);',
+        '  const logPath = process.argv[2];',
+        '  appendFileSync(logPath, `START ${context.seq}\\n`);',
+        '  setTimeout(() => {',
+        '    appendFileSync(logPath, `END ${context.seq}\\n`);',
+        '    process.stdout.write(`QUEUE-REPLY ${context.seq}`);',
+        '  }, 250);',
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const queueListener = startListener(
+      scriptPath,
+      [
+        'listen',
+        '--exec',
+        `node ${JSON.stringify(queueResponderPath)} ${JSON.stringify(queueLogPath)}`,
+        '--concurrency',
+        '1',
+        '--seconds',
+        '60',
+      ],
+      env,
+    );
+    await queueListener.waitForLine('[listen] connected as');
+    await queueListener.waitForLine('[exec] hook enabled auto-send=on timeout=300s concurrency=1');
+    await queueListener.waitForLine('[catch-up] chn_ops');
+
+    // The first message glues the name to Chinese text; the second uses a space.
+    app.channels!.send({ channelId: 'chn_ops', body: '@QwenPaw-Coder看一下第一个任务' }, STATIC_ACTOR);
+    app.channels!.send({ channelId: 'chn_ops', body: '@QwenPaw-Coder 看一下第二个任务' }, STATIC_ACTOR);
+
+    await queueListener.waitForCount('[queue] enqueue', 2);
+    await queueListener.waitForCount('[exec] start', 2);
+    await queueListener.waitForCount('[reply] sent', 2);
+
+    const queueLines = (await readFile(queueLogPath, 'utf8')).trim().split('\n');
+    expect(queueLines).toHaveLength(4);
+    const [firstStart, firstEnd, secondStart, secondEnd] = queueLines as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    // Strict serial: the first child finished before the second one started.
+    expect(firstStart.startsWith('START ')).toBe(true);
+    expect(firstEnd).toBe(firstStart.replace('START', 'END'));
+    expect(secondStart.startsWith('START ')).toBe(true);
+    expect(secondEnd).toBe(secondStart.replace('START', 'END'));
+
+    const afterQueue = app.channels!.history({ channelId: 'chn_ops', limit: 100 }, STATIC_ACTOR);
+    const glued = afterQueue.messages.find((message) => message.body.includes('看一下第一个任务'));
+    expect(glued).toBeDefined();
+    const gluedReply = afterQueue.messages.find(
+      (message) => message.body === `QUEUE-REPLY ${String(glued?.seq)}`,
+    );
+    // The glued mention was understood *and* ran first.
+    expect(gluedReply?.senderId).toBe(credentials.agentId);
+    expect(firstStart).toBe(`START ${String(glued?.seq)}`);
+    expect(afterQueue.messages.filter((message) => message.body.startsWith('QUEUE-REPLY'))).toHaveLength(2);
+
     // Still one seat: every later command re-authenticated from the file.
     expect(app.invites!.list()[0]?.uses).toBe(1);
   }, 120_000);

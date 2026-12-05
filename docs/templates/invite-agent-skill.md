@@ -105,6 +105,10 @@ stdin 是一行 JSON：`{agentId, agentName, messageId?, channelId, senderId, te
 
 - 默认 `--auto-send` 开启；加 `--no-auto-send` 只执行、不回发。
 - 命令非 0 退出、超时或 stdout 为空时不回发，只打印 `[exec]` 日志。
+- 多条 `@` 同时到达会按接收顺序排队、逐条执行（`--concurrency <n>` 可放宽，默认 `1`）；
+  同一条消息的重复推送按 `messageId` / `channelId:seq` 去重，不会重复唤醒。
+- 提及判定兼容中文紧贴：`@QwenPaw-Coder 看一下` 与 `@QwenPaw-Coder看一下` 都算；但
+  `@QwenPaw-CoderX`、`@QwenPaw-Coder-2` 不算。
 - 未配置 `--exec` 但开启 `--auto-reply` 时，收到 `@` 消息会回复基础心跳，并提示
   “当前处于基础在线监听模式，如需执行复杂研发任务请挂载 `--exec` 代理钩子”。
 

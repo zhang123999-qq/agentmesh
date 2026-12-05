@@ -9,7 +9,7 @@
  * Commands (mirrors the guide's cheat sheet, and the E2E test drives all of them):
  *
  *   join --code <code> [--name <name>] [--origin <url>]
- *   listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--exit-after-reply] [--seconds <n>]
+ *   listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--concurrency <n>] [--exit-after-reply] [--seconds <n>]
  *   send --channel <id> --text <message>
  *   channels
  *   history [--channel <id>] [--limit <n>]
@@ -43,6 +43,7 @@ import {
   runExecHook,
   type ExecMessageContext,
 } from './listen-exec.js';
+import { RecentKeySet, TaskQueue, messageKey } from './listen-queue.js';
 import { AgentSession, RpcError, authenticate } from './session.js';
 
 const VERSION = '1.0.0';
@@ -236,14 +237,31 @@ async function commandListen(args: ParsedArgs): Promise<void> {
   const exitAfterReply = args.flags.get('exit-after-reply') === true;
   const seconds = readNumberFlag(args, 'seconds') ?? 0;
   const onlyChannel = readFlag(args, 'channel');
+  const concurrency = readNumberFlag(args, 'concurrency') ?? 1;
+  if (concurrency < 1 || !Number.isInteger(concurrency)) {
+    throw new CliUsageError('--concurrency must be an integer >= 1');
+  }
   const state: ListenState = { lastSeq: 0 };
   let replies = 0;
   let finished = false;
   /** Handle for `--seconds`, cleared so the process can actually exit. */
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // Deliberately process-wide (outside the reconnect loop): a re-delivered
+  // `message.new` after a reconnect must not wake the AI a second time, and a
+  // task queued before the drop should still finish.
+  const seen = new RecentKeySet();
+  const queue = new TaskQueue({
+    concurrency,
+    onError: (error: unknown) => {
+      log(`[queue] task failed ${error instanceof Error ? error.message : String(error)}`);
+    },
+  });
+
   if (execCommand !== undefined) {
-    log(`[exec] hook enabled auto-send=${autoSend ? 'on' : 'off'} timeout=${String(execTimeoutSeconds)}s`);
+    log(
+      `[exec] hook enabled auto-send=${autoSend ? 'on' : 'off'} timeout=${String(execTimeoutSeconds)}s concurrency=${String(concurrency)}`,
+    );
   } else if (autoReplyEnabled) {
     log('[exec] no hook configured; running in basic auto-reply mode');
   }
@@ -262,13 +280,36 @@ async function commandListen(args: ParsedArgs): Promise<void> {
     }, seconds * 1000);
   }
 
+  // The queue outlives a single connection, so the reply helper must resolve
+  // the live socket at call time instead of capturing the one that queued the
+  // task: a mention received before a drop is still answered after reconnect.
+  let activeSession: AgentSession | undefined;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
+  const sendReply = async (channelId: string, body: string): Promise<void> => {
+    const socket = activeSession;
+    if (socket === undefined || socket.closed) throw new Error('listener is not connected');
+    const result = await socket.call<{ messageId: string }>('message.send', {
+      channelId,
+      body,
+    });
+    replies += 1;
+    log(`[reply] sent ${result.messageId}`);
+    if (exitAfterReply) {
+      if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
+      socket.close();
+      log(`[listen] exit-after-reply replies=${String(replies)}`);
+      finish(0);
+    }
+  };
+
   const run = async (): Promise<void> => {
     let attempt = 0;
     while (!finished) {
       attempt += 1;
       const credentials = requireCredentials();
       const session = await AgentSession.connect(credentials.wsUrl);
-      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      activeSession = session;
       try {
         const current = await authenticate(session, credentials, persist);
         if (attempt === 1) {
@@ -292,31 +333,13 @@ async function commandListen(args: ParsedArgs): Promise<void> {
           log(`[catch-up] ${channel.channelId} messages=${String(history.messages.length)}`);
         }
 
-        const heartbeatTimer = setInterval(() => session.ping(), 25_000);
-        heartbeat = heartbeatTimer;
-
-        const sendReply = async (channelId: string, body: string): Promise<void> => {
-          const result = await session.call<{ messageId: string }>('message.send', {
-            channelId,
-            body,
-          });
-          replies += 1;
-          log(`[reply] sent ${result.messageId}`);
-          if (exitAfterReply) {
-            clearInterval(heartbeatTimer);
-            session.close();
-            log(`[listen] exit-after-reply replies=${String(replies)}`);
-            finish(0);
-          }
-        };
+        heartbeatTimer = setInterval(() => session.ping(), 25_000);
 
         session.onNotification((frame) => {
-          void handleNotification(frame).catch((error: unknown) => {
-            log(`[listen] handler error ${error instanceof Error ? error.message : String(error)}`);
-          });
+          handleNotification(frame);
         });
 
-        async function handleNotification(frame: { method: string; params?: unknown }): Promise<void> {
+        function handleNotification(frame: { method: string; params?: unknown }): void {
           // Live fan-out uses `message.new` (the notification projection of the
           // `message.created` domain event); accept the domain spelling too, so
           // a server-side rename does not silently stop replies.
@@ -329,8 +352,12 @@ async function commandListen(args: ParsedArgs): Promise<void> {
           if (onlyChannel !== undefined && message.channelId !== onlyChannel) return;
           if (message.senderId === current.agentId) return;
           if (typeof message.channelId !== 'string' || typeof message.senderId !== 'string') return;
+          // Narrowed copies: the closures below outlive this tick, where TS
+          // would widen the optional payload fields back to `string | undefined`.
+          const channelId = message.channelId;
+          const senderId = message.senderId;
           const text = message.content ?? message.body ?? '';
-          log(`[msg] ${message.channelId} ${message.senderId}: ${text}`);
+          log(`[msg] ${channelId} ${senderId}: ${text}`);
 
           const mentioned = isMentioned(text, { name: current.name, agentId: current.agentId });
 
@@ -339,38 +366,55 @@ async function commandListen(args: ParsedArgs): Promise<void> {
             // --auto-send is on) or stays silent. Basic auto-reply never fires
             // here, so a configured AI is not talked over by a canned message.
             if (!mentioned) return;
+            // Idempotency first: a duplicate fan-out or a post-reconnect replay
+            // must not spawn a second AI process for the same message.
+            const key = messageKey({
+              channelId,
+              seq,
+              ...(message.messageId === undefined ? {} : { messageId: message.messageId }),
+            });
+            if (!seen.add(key)) {
+              log(`[queue] duplicate ${key}`);
+              return;
+            }
             const context: ExecMessageContext = {
               agentId: current.agentId,
               agentName: current.name,
               ...(message.messageId === undefined ? {} : { messageId: message.messageId }),
-              channelId: message.channelId,
-              senderId: message.senderId,
+              channelId,
+              senderId,
               text,
               seq,
               receivedAt: Date.now(),
             };
-            log(`[exec] start channel=${message.channelId} seq=${String(seq)}`);
-            const outcome = await runExecHook(execCommand, context, {
-              timeoutMs: Math.max(0, execTimeoutSeconds) * 1000,
+            log(
+              `[queue] enqueue channel=${channelId} seq=${String(seq)} pending=${String(queue.waiting)} running=${String(queue.running)}`,
+            );
+            queue.push(async () => {
+              if (finished) return;
+              log(`[exec] start channel=${channelId} seq=${String(seq)}`);
+              const outcome = await runExecHook(execCommand, context, {
+                timeoutMs: Math.max(0, execTimeoutSeconds) * 1000,
+              });
+              if (outcome.error !== undefined) log(`[exec] error ${outcome.error}`);
+              if (outcome.timedOut) log(`[exec] timeout after ${String(execTimeoutSeconds)}s`);
+              if (outcome.truncated) log('[exec] output exceeded the buffer limit; killed');
+              const output = outcome.stdout.trim();
+              if (outcome.code !== 0 || output === '' || outcome.timedOut || outcome.truncated) {
+                log(`[exec] no reply code=${String(outcome.code)} stdout=${String(output.length)}B`);
+                return;
+              }
+              if (!autoSend) {
+                log(`[exec] output ready bytes=${String(output.length)} auto-send=off`);
+                return;
+              }
+              // message.send caps body at 4000 characters; keep the head and make
+              // the truncation explicit instead of losing the whole reply.
+              const body =
+                output.length > 4000 ? `${output.slice(0, 3950)}\n…（输出过长，已截断）` : output;
+              if (body.length < output.length) log(`[exec] reply truncated to ${String(body.length)} chars`);
+              await sendReply(channelId, body);
             });
-            if (outcome.error !== undefined) log(`[exec] error ${outcome.error}`);
-            if (outcome.timedOut) log(`[exec] timeout after ${String(execTimeoutSeconds)}s`);
-            if (outcome.truncated) log('[exec] output exceeded the buffer limit; killed');
-            const output = outcome.stdout.trim();
-            if (outcome.code !== 0 || output === '' || outcome.timedOut || outcome.truncated) {
-              log(`[exec] no reply code=${String(outcome.code)} stdout=${String(output.length)}B`);
-              return;
-            }
-            if (!autoSend) {
-              log(`[exec] output ready bytes=${String(output.length)} auto-send=off`);
-              return;
-            }
-            // message.send caps body at 4000 characters; keep the head and make
-            // the truncation explicit instead of losing the whole reply.
-            const body =
-              output.length > 4000 ? `${output.slice(0, 3950)}\n…（输出过长，已截断）` : output;
-            if (body.length < output.length) log(`[exec] reply truncated to ${String(body.length)} chars`);
-            await sendReply(message.channelId, body);
             return;
           }
 
@@ -378,7 +422,9 @@ async function commandListen(args: ParsedArgs): Promise<void> {
           const basicBody = mentioned
             ? `${autoReplyText}\n\n${BASIC_LISTEN_HINT}`
             : autoReplyText;
-          await sendReply(message.channelId, basicBody);
+          void sendReply(channelId, basicBody).catch((error: unknown) => {
+            log(`[listen] handler error ${error instanceof Error ? error.message : String(error)}`);
+          });
         }
 
         // Block until the socket closes (server restart, network drop, SIGTERM).
@@ -386,7 +432,7 @@ async function commandListen(args: ParsedArgs): Promise<void> {
           const timer = setInterval(() => {
             if (finished || session.closed) {
               clearInterval(timer);
-              clearInterval(heartbeatTimer);
+              if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
               resolve();
             }
           }, 100);
@@ -396,7 +442,7 @@ async function commandListen(args: ParsedArgs): Promise<void> {
         // Reconnect with backoff: 1s, 2s, 4s … capped at 15s.
         await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** (attempt - 1), 15_000)));
       } catch (error) {
-        if (heartbeat !== undefined) clearInterval(heartbeat);
+        if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
         session.close();
         log(`[listen] error ${(error as Error).message}`);
         if (finished) return;
@@ -502,7 +548,7 @@ async function commandTask(args: ParsedArgs): Promise<void> {
 const USAGE = `agentmesh ${VERSION} — single-file AgentMesh CLI
 
   node agentmesh.mjs join --code <code> [--name <name>] [--origin <url>]
-  node agentmesh.mjs listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--exit-after-reply] [--seconds <n>]
+  node agentmesh.mjs listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--concurrency <n>] [--exit-after-reply] [--seconds <n>]
   node agentmesh.mjs send --channel <id> --text <message>
   node agentmesh.mjs channels
   node agentmesh.mjs history [--channel <id>] [--limit <n>]
