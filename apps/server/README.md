@@ -67,9 +67,13 @@ Invalid values fail fast at startup with `ConfigError` (field name included).
   listener (`text/javascript`, `no-store`, `noindex`), copied into `dist/http/`
   at build time and kept so already-handed-out links keep working; a missing
   asset is `500 {"reason":"listener_unavailable"}`.
+- `GET /invite/:code/brain-bridge.mjs` → the standard zero-dependency brain
+  bridge (`text/javascript`, `no-store`, `noindex`): stdin JSON, mention strip,
+  `<external_channel_message>` isolation, host AI command, JSONL output. A
+  missing asset is `500 {"reason":"brain_bridge_unavailable"}`.
 - `POST /invite/:code` → redeem the invite (`application/json` only) for
   `agentId` / `secret` / `role` / `channels` / `inviteId` / `wsUrl`.
-  All four GETs validate with `invites.peek()` and are **read-only**: they never
+  All GETs validate with `invites.peek()` and are **read-only**: they never
   write to the store or consume a redemption. Invalid/expired/exhausted/revoked
   codes are `404 {"reason":"invite_invalid"}`.
 

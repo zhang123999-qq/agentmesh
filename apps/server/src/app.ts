@@ -130,7 +130,7 @@ export interface BuildServerOptions {
    */
   readonly inviteHttpOptions?: Pick<
     InviteHttpOptions,
-    'guideTemplate' | 'listenerScript' | 'skillTemplate' | 'standaloneCli'
+    'guideTemplate' | 'listenerScript' | 'brainBridgeScript' | 'skillTemplate' | 'standaloneCli'
   >;
   /**
    * Register the task module (US-008). Default: on whenever a store is wired.

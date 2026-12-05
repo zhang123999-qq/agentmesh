@@ -4,16 +4,16 @@
 
 | 范围 | 状态 | 说明 |
 | --- | --- | --- |
-| 独立 CLI 分发 | **完成（本地 + e2e）** | `GET /invite/<code>/agentmesh.mjs` 单文件 CLI（esbuild、零 `node_modules`、Node ≥ 22）：`join` / `listen` / `send` / `channels` / `history` / `task`；`GET /invite/<code>/SKILL.md` 标准 Agent Skills 包；旧 `agentmesh-listener.mjs` 兼容保留 |
-| `listen --exec` 自动闭环 | **完成（本地 + 子进程 e2e）** | 收到 `@` 把消息经环境变量 + stdin 一行 JSON 交给外部命令，退出码 0 且 stdout 非空时自动回发；`--exec-timeout` 默认 300s、stdout/stderr 各 1 MiB、回发超 4000 字符截断 |
+| 独立 CLI 分发 | **完成（本地 + e2e）** | `GET /invite/<code>/agentmesh.mjs` 单文件 CLI（esbuild、零 `node_modules`、Node ≥ 22）：`join` / `listen` / `send` / `channels` / `history` / `task`；`GET /invite/<code>/SKILL.md` 标准 Agent Skills 包；`brain-bridge.mjs` 标准大脑桥；旧 `agentmesh-listener.mjs` 兼容保留 |
+| `listen --exec` 自动闭环 | **完成（本地 + 子进程 e2e）** | 收到 `@` 把消息经环境变量 + stdin 一行 JSON 交给外部命令，退出码 0 且 stdout 非空时自动回发；`--exec-timeout` 默认 300s、stdout/stderr 各 1 MiB、回发超 4000 字符截断；源码内建调试行清洗、敏感凭据拦截、`listen.lock` 单进程互斥 |
 | 串行队列 + 幂等去重 | **完成（单测 + 双消息 e2e）** | 进程级 FIFO 队列默认并发 1、`--concurrency <n>` 放宽；最近 500 条 `messageId`/`channelId:seq` 去重；队列跨重连存活，任务失败不阻塞后续 |
 | 中文紧贴 `@` | **完成（单测 + e2e）** | 名称后不紧跟 `[A-Za-z0-9_-]` 即算提及：`@QwenPaw-Coder看一下` 命中，`@QwenPaw-CoderExtra` / `-2` / 邮箱不误伤 |
 | 流式 AI 卡片（协议 1.1 / v16） | **完成（集成测试 + CLI e2e + 真浏览器验收）** | `message.stream.start/delta/finish` 三帧瞬时通道（无 seq/不写 events/不参与 resume）；服务端内存 32 KiB 正文 / 50 步 / IO 2048 上限、单账号 5 流、300s 空闲或断线自动 `aborted` 落盘；`messages.tool_calls_json` 让刷新后仍还原工具步骤；CLI `--exec` 逐行 JSONL（60ms 合并）与纯文本双模；Web/Android 共用可折叠时间线、流式 Markdown、`<80px` 智能滚底、localStorage 配额淘汰 |
 | `listen` 频道口径修复 | **完成（真机复现 + 修复）** | `channel.list` 会返回未加入的频道；监听端过去对它们拉历史导致 `-32002` 无限重连，现跳过 `joined === false` 并对单频道 catch-up 失败降级 |
 
-基线：**1125 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 169 /
-sdk 28 / store 91 / cli 34 / server 488 / web 143）。adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **37/37**。schema 版本：**v16**。
+基线：**1177 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 172 /
+sdk 29 / store 94 / cli 34 / server 516 / web 160）。adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **40/40**。schema 版本：**v16**。
 `npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
@@ -27,7 +27,7 @@ sdk 28 / store 91 / cli 34 / server 488 / web 143）。adapters 另有 10 条历
 | --- | --- | --- |
 | 邀请体系 P1 | **完成（本地验证 + 真机验收）** | v12 迁移、`invite.create/list/revoke/redeem`、一次性邀请码、`/dashboard/agents`、`/join` 兑换页、`agentmesh invite create` |
 | 邀请体系 P2 | **完成（本地验证）** | 9 档身份预设（`custom` / `security_test` / `auditor` / `operator` / `coder` / `orchestrator` / `reviewer` / `qa` / `mobile_operator`），别名归一化后入库；预设决定 role、技能表与默认频道 |
-| 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（手册，只读不扣次数）、`/SKILL.md`（Agent Skills 包）、`/agentmesh.mjs`（单文件 CLI）、旧 `/agentmesh-listener.mjs`（兼容）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；四个 GET 共用 `invites.peek()`，统一 `no-store` + `noindex`；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板与产物构建时拷入 `dist/http/`，脚本有 e2e（`spawn node` 与真实服务端联调）防手册漂移 |
+| 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（手册，只读不扣次数）、`/SKILL.md`（Agent Skills 包）、`/agentmesh.mjs`（单文件 CLI）、旧 `/agentmesh-listener.mjs`（兼容）、`/brain-bridge.mjs`（标准大脑桥）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；五个 GET 共用 `invites.peek()`，统一 `no-store` + `noindex`；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板与产物构建时拷入 `dist/http/`，脚本有 e2e（`spawn node` 与真实服务端联调）防手册漂移 |
 | 停用账号踢线 | **完成（本地验证）** | 停用（admin `agent.disable`）同时关闭该账号已建 live 会话，不留半活连接 |
 | 长连接无感续期 | **完成（本地验证）** | v13 `refresh_tokens`（只存 sha256、单次使用原子轮换、默认 90 天滚动）+ `agent.refresh`；默认 JWT 24 小时；`agent.disable` / `agent.revokeToken` 联动吊销；SDK `refresh()`；Web 过期前 5 分钟或 `-32001` 静默换新，刷新令牌失效才回登录页 |
 | 心跳容忍 | **完成（本地验证）** | `sweepHeartbeat()` 改为连续 2 次未响应才 `terminate`；应用层 `ping` 也算存活（浏览器/WebView 无法回原生 pong）；客户端可见时 25s 一次 ping，Capacitor `appStateChange` 回前台即健康检查/重连 |
@@ -38,7 +38,7 @@ sdk 28 / store 91 / cli 34 / server 488 / web 143）。adapters 另有 10 条历
 
 基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
 sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
-当前值见本文顶部 **1125 / RPC 37/37 / schema v16**。
+当前值见本文顶部 **1177 / RPC 40/40 / schema v16**。
 
 该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
@@ -73,7 +73,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线（**历史快照 2026-11-28，当前值见本文顶部 1125**）：**695**
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 1177**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
 schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。

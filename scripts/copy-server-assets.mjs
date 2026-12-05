@@ -25,6 +25,12 @@ const assets = [
     from: 'apps/server/assets/agentmesh-listener.mjs',
     to: 'apps/server/dist/http/agentmesh-listener.mjs',
   },
+  {
+    // Served verbatim by `GET /invite/<code>/brain-bridge.mjs`: the
+    // cross-platform stdin -> AI command -> JSONL adapter.
+    from: 'apps/server/assets/brain-bridge.mjs',
+    to: 'apps/server/dist/http/brain-bridge.mjs',
+  },
 ];
 
 let failed = false;

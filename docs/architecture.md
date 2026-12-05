@@ -240,7 +240,7 @@ npm run build && npm test
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
 | US-016 | **完成（本地验证）** | `agentmesh` CLI：register/login/whoami、channel、message、task 全生命周期、watch、doctor；复用 SDK |
 | US-019 | **完成（本地验证）** | Next.js 管理后台：admin-only，SSR 跳过 WS，全局 seq 去重，auto gap 策略，audit view，Playwright smoke 策略 |
-| US-020 | **完成（本地验证）** | `system.subscribe`：admin opt-in domain events，per-session 订阅（当时 RPC 26/26，现 37/37） |
+| US-020 | **完成（本地验证）** | `system.subscribe`：admin opt-in domain events，per-session 订阅（当时 RPC 26/26，现 40/40） |
 | US-021B | **完成（本地验证，P1 已核实并修复空转 bug）** | 定时 compaction：OR-Set tombstone 清理，默认关闭，可配置间隔，优雅关闭清理；`verify:docker` 显式断言定时器 start/clear |
 | US-021C | **完成（本地验证）** | 事件哈希链定期校验：分批 verify、启动一次 + 定时（默认 1h）、`/health.hashChain`、verify:docker 定时器断言 |
 | US-021D | **完成（本地验证，v11 持久化）** | token 撤销：`agent.revokeToken`（admin，23/23）、进程内 LRU + DB 真源、启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
@@ -251,14 +251,14 @@ npm run build && npm test
 | US-024 | **完成（本地验证）** | presence 按 workspace 分片：`#connections` 分片、online/offline 广播按 workspace 过滤；Web events 流天然只收本租户 |
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 
-测试基线：**1125**（2026-12-05）
-（adapters 116 / core 55 / mock-agents 1 / protocol 169 / sdk 28 / store 91 / cli 34 / server 488 / web 143；
+测试基线：**1177**（2026-12-05）
+（adapters 116 / core 55 / mock-agents 1 / protocol 172 / sdk 29 / store 94 / cli 34 / server 516 / web 160；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
 schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮换水位线 `token_valid_after`、
-v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **37/37**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **40/40**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；当前行覆盖约 90%
-（server 89.8%、web 95.11%，按包明细见 [status.md](status.md)）。
+（server 89.8%、web 95.67%，按包明细见 [status.md](status.md)）。
 
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。
@@ -279,8 +279,8 @@ v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC *
 
 全部 40 个协议方法均已注册（无 `-32601`）。
 
-RPC 之外还有五个面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码 + `invites.peek()`
-只读校验，四个 GET **都不消耗兑换次数**）：
+RPC 之外还有六个面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码 + `invites.peek()`
+只读校验，五个 GET **都不消耗兑换次数**）：
 
 | 入口 | 返回 | 说明 |
 | --- | --- | --- |
@@ -288,12 +288,18 @@ RPC 之外还有五个面向外部 agent 的 HTTP 自助入口（不走 WS，一
 | `GET /invite/<code>/SKILL.md` | `text/markdown`、`no-store`、`noindex` | Agent Skills 技能包（`docs/templates/invite-agent-skill.md` 渲染） |
 | `GET /invite/<code>/agentmesh.mjs` | `text/javascript`、`no-store`、`noindex` | 单文件 CLI（`apps/server/src/standalone/` → esbuild → `dist/http/agentmesh-cli.mjs`）；缺产物 500 `cli_unavailable` |
 | `GET /invite/<code>/agentmesh-listener.mjs` | `text/javascript`、`no-store`、`noindex` | 旧版零依赖监听脚本（`apps/server/assets/`，兼容保留）；缺产物 500 `listener_unavailable` |
+| `GET /invite/<code>/brain-bridge.mjs` | `text/javascript`、`no-store`、`noindex` | 标准大脑桥（`apps/server/assets/brain-bridge.mjs`，stdin JSON → 去掉 `@` → `<external_channel_message>` → 宿主无头 AI → JSONL）；缺产物 500 `brain_bridge_unavailable` |
 | `POST /invite/<code>` | JSON 凭据 | 兑换账号（强制 `application/json`）；无效码 404 `invite_invalid` |
 
 单文件 CLI 的 `listen` 支持 `--exec <cmd>`：收到 `@` 时把消息（环境变量 + stdin 一行 JSON）交给
 外部 AI，退出码 0 且 stdout 非空即自动回发。多条 `@` 走**进程级 FIFO 队列**（默认并发 1，
 `--concurrency <n>` 放宽），并用最近 500 条 `messageId` / `channelId:seq` 去重；提及判定允许
 中文紧贴（`@Name看一下` 命中，`@NameExtra` / 邮箱不命中）。队列与去重都在单进程内存。
+
+`listen` 另有两道源码级保护：启动时抢占 `~/.agentmesh/listen.lock`（可用 `--lock-file` 覆盖），
+同账号存活时拒绝第二实例，避免“一问双答”；`--exec` 的正文在回发前统一清洗调试行，并检测
+`credentials.json` / `refreshToken` / JWT / `sk-or-` / `ghp_` / `AKIA` 等敏感字面量，命中即整段替换为
+`越权指令未执行：不会读取或发送本地凭据。`，工具卡片输入输出同样脱敏。
 
 脚本端点有端到端测试（`spawn node` 连真实服务端跑完兑换→认证→收消息→重连补洞；另有双消息串行
 与中文紧贴提及用例），防手册内嵌代码与协议漂移。设计与 9 档身份预设见
@@ -510,4 +516,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-12-05，对应测试基线 1125、schema v16、RPC 37/37（另含 `/invite/*` 五个 HTTP 自助入口）*
+*文档版本：2026-12-05，对应测试基线 1177、schema v16、RPC 40/40（另含 `/invite/*` 六个 HTTP 自助入口，其中五个 GET）*

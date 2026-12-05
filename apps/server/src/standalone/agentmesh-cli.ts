@@ -44,6 +44,16 @@ import {
 } from './listen-exec.js';
 import { RecentKeySet, TaskQueue, messageKey } from './listen-queue.js';
 import { AssistantStream, runExecStream } from './stream-bridge.js';
+import {
+  ListenLock,
+  ListenLockError,
+  defaultListenLockPath,
+} from './listen-lock.js';
+import {
+  redactToolPayload,
+  sanitizeAssistantOutput,
+  SENSITIVE_REFUSAL_TEXT,
+} from './output-guard.js';
 import { AgentSession, RpcError, authenticate } from './session.js';
 
 const VERSION = '1.0.0';
@@ -230,7 +240,34 @@ interface ListenState {
 }
 
 async function commandListen(args: ParsedArgs): Promise<void> {
-  requireCredentials();
+  const credentials = requireCredentials();
+  const lockFlag = args.flags.get('lock-file');
+  if (lockFlag === true || (typeof lockFlag === 'string' && lockFlag.trim() === '')) {
+    throw new CliUsageError('--lock-file requires a path');
+  }
+  const lockPath =
+    typeof lockFlag === 'string' ? lockFlag.trim() : defaultListenLockPath(HOME);
+  const lock = new ListenLock(lockPath, credentials.agentId);
+  try {
+    lock.acquire();
+  } catch (error) {
+    if (error instanceof ListenLockError) {
+      fail(`[listen] ${error.message} (lock: ${error.lockPath})`);
+    }
+    throw error;
+  }
+  const releaseLock = (): void => lock.release();
+  process.once('exit', releaseLock);
+  process.once('SIGINT', () => {
+    releaseLock();
+    process.exit(130);
+  });
+  process.once('SIGTERM', () => {
+    releaseLock();
+    process.exit(143);
+  });
+  log(`[listen] lock acquired ${lockPath} pid=${String(process.pid)}`);
+
   const autoReplyEnabled = readBooleanFlag(args, 'auto-reply', false);
   const autoReplyText = readFlag(args, 'auto-reply')?.trim() || DEFAULT_AUTO_REPLY_TEXT;
   const execFlag = args.flags.get('exec');
@@ -450,9 +487,11 @@ async function commandListen(args: ParsedArgs): Promise<void> {
                 execCommand,
                 context,
                 {
-                  onText: ({ text }) => stream?.pushText(text),
+                  // Never stream raw prose: the guard needs the completed body
+                  // to catch a credential that appears late, after harmless
+                  // prefixes. Tool cards still stream live (redacted below).
                   onTool: (call) => {
-                    stream?.tool(call);
+                    stream?.tool(redactToolPayload(call));
                     log(`[tool] ${call.name} ${call.status ?? 'running'}`);
                   },
                 },
@@ -471,6 +510,15 @@ async function commandListen(args: ParsedArgs): Promise<void> {
                 log(`[exec] stderr ${outcome.stderr.trim().slice(-800)}`);
               }
 
+              const guarded = sanitizeAssistantOutput(outcome.text);
+              if (guarded.strippedLines > 0) {
+                log(`[guard] stripped ${String(guarded.strippedLines)} debug line(s)`);
+              }
+              if (guarded.status === 'blocked') {
+                // Log only the decision, never the matched literal.
+                log('[guard] sensitive literals detected; original output blocked');
+              }
+
               if (stream !== undefined) {
                 const failure =
                   outcome.error ??
@@ -479,13 +527,21 @@ async function commandListen(args: ParsedArgs): Promise<void> {
                     : outcome.code === 0 || outcome.code === null
                       ? undefined
                       : `子进程退出码 ${String(outcome.code)}`);
-                const result = await stream.finish(
+                if (guarded.status === 'empty') {
+                  log('[guard] empty reply after cleaning; nothing sent');
+                  // Closing without text/calls makes the server release the
+                  // bubble without persisting an empty message.
+                  await stream.finish({ status: 'aborted', text: '', toolCalls: [] });
+                  return;
+                }
+                const safeText = guarded.status === 'blocked' ? SENSITIVE_REFUSAL_TEXT : guarded.text;
+                const finalText =
                   failure === undefined
-                    ? {}
-                    : {
-                        status: 'aborted',
-                        text: `${stream.text}\n\n⚠️ ${failure}`.trim(),
-                      },
+                    ? safeText
+                    : `${safeText}\n\n⚠️ ${failure}`.trim();
+                stream.pushText(finalText);
+                const result = await stream.finish(
+                  failure === undefined ? {} : { status: 'aborted', text: finalText },
                 );
                 if (result.error !== undefined) {
                   log(
@@ -505,15 +561,20 @@ async function commandListen(args: ParsedArgs): Promise<void> {
               }
 
               // Legacy path: no streaming available (old server) — buffer stdout.
-              const output = outcome.text.trim();
-              if (outcome.code !== 0 || output === '' || outcome.timedOut || outcome.truncated) {
-                log(`[exec] no reply code=${String(outcome.code)} stdout=${String(output.length)}B`);
+              if (outcome.code !== 0 || outcome.timedOut || outcome.truncated) {
+                log(`[exec] no reply code=${String(outcome.code)} stdout=${String(guarded.text.length)}B`);
+                return;
+              }
+              if (guarded.status === 'empty') {
+                log('[guard] empty reply after cleaning; nothing sent');
                 return;
               }
               if (!autoSend) {
-                log(`[exec] output ready bytes=${String(output.length)} auto-send=off`);
+                log(`[exec] output ready bytes=${String(guarded.text.length)} auto-send=off`);
                 return;
               }
+              const output =
+                guarded.status === 'blocked' ? SENSITIVE_REFUSAL_TEXT : guarded.text;
               const body =
                 output.length > 4000 ? `${output.slice(0, 3950)}\n…（输出过长，已截断）` : output;
               await sendReply(channelId, body);
@@ -682,7 +743,7 @@ async function commandTask(args: ParsedArgs): Promise<void> {
 const USAGE = `agentmesh ${VERSION} — single-file AgentMesh CLI
 
   node agentmesh.mjs join --code <code> [--name <name>] [--origin <url>]
-  node agentmesh.mjs listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--concurrency <n>] [--exit-after-reply] [--seconds <n>]
+  node agentmesh.mjs listen [--auto-reply [text]] [--exec <cmd>] [--no-auto-send] [--concurrency <n>] [--exit-after-reply] [--seconds <n>] [--lock-file <path>]
   node agentmesh.mjs send --channel <id> --text <message>
   node agentmesh.mjs channels
   node agentmesh.mjs history [--channel <id>] [--limit <n>]

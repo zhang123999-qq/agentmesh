@@ -94,4 +94,18 @@ describe('ChannelMembersDao', () => {
     expect(repos.channelMembers.remove('chn_1', 'agt_a')).toBe(false);
     expect(repos.channelMembers.isMember('chn_1', 'agt_a')).toBe(false);
   });
+
+  it('deletes all members of one channel and reports the row count', () => {
+    const { repos } = makeStore();
+    repos.channelMembers.add({ channelId: 'chn_1', agentId: 'agt_a' });
+    repos.channelMembers.add({ channelId: 'chn_1', agentId: 'agt_b' });
+    repos.channelMembers.add({ channelId: 'chn_2', agentId: 'agt_a' });
+
+    expect(repos.channelMembers.deleteByChannel('chn_1')).toBe(2);
+    expect(repos.channelMembers.count('chn_1')).toBe(0);
+    expect(repos.channelMembers.count('chn_2')).toBe(1);
+    expect(repos.channelMembers.deleteByChannel('chn_1')).toBe(0);
+    // Workspace scoping keeps another tenant's membership intact.
+    expect(repos.channelMembers.deleteByChannel('chn_2', 'other-ws')).toBe(0);
+  });
 });

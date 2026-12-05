@@ -10,6 +10,7 @@ import {
   type InviteGuideValues,
 } from './invite-guide.js';
 import { loadStandaloneCli } from './invite-cli.js';
+import { loadBrainBridgeScript } from './invite-brain-bridge.js';
 import { loadListenerScript } from './invite-listener.js';
 import {
   FALLBACK_INVITE_SKILL,
@@ -31,10 +32,12 @@ import {
  *   send / channels / history / task …), no `node_modules` needed.
  * - `GET  /invite/<code>/agentmesh-listener.mjs` — legacy listener, kept as a
  *   working alias so links already handed out keep functioning.
+ * - `GET  /invite/<code>/brain-bridge.mjs` — standard cross-platform stdin ->
+ *   headless AI command -> JSONL bridge for `listen --exec`.
  * - `POST /invite/<code>` — atomic redemption (`application/json`), the only
  *   route that spends a seat.
  *
- * The four GETs use `invites.peek()`: unknown / expired / revoked / exhausted
+ * The GETs use `invites.peek()`: unknown / expired / revoked / exhausted
  * codes all answer one uniform `404 {"reason":"invite_invalid"}` and every
  * response is `no-store` + `noindex`.
  */
@@ -54,6 +57,8 @@ export interface InviteHttpOptions {
   readonly guideTemplate?: string;
   /** Test seam: serve this script instead of reading it from disk. */
   readonly listenerScript?: string;
+  /** Test seam: serve this brain bridge instead of reading it from disk. */
+  readonly brainBridgeScript?: string;
   /** Test seam: render this SKILL.md template instead of reading it from disk. */
   readonly skillTemplate?: string;
   /** Test seam: serve this CLI bundle instead of reading the build artifact. */
@@ -267,6 +272,28 @@ export function registerInviteHttpRoutes(
         hint: 'expected apps/server/assets/agentmesh-listener.mjs copied into dist/http',
       });
       return reply.code(500).send({ reason: 'listener_unavailable' });
+    }
+
+    reply.header('content-type', 'text/javascript; charset=utf-8');
+    return reply.code(200).send(script);
+  });
+
+  app.get('/invite/:code/brain-bridge.mjs', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    reply.header('x-robots-tag', 'noindex, nofollow');
+
+    const code = readCode(request.params);
+    if (code === undefined || options.invites.peek(code) === undefined) {
+      return reply.code(404).send({ reason: 'invite_invalid' });
+    }
+
+    const script = options.brainBridgeScript ?? loadBrainBridgeScript();
+    if (script === undefined || script.length === 0) {
+      options.logger?.error({
+        msg: 'invite.brain_bridge.script_missing',
+        hint: 'expected apps/server/assets/brain-bridge.mjs copied into dist/http',
+      });
+      return reply.code(500).send({ reason: 'brain_bridge_unavailable' });
     }
 
     reply.header('content-type', 'text/javascript; charset=utf-8');

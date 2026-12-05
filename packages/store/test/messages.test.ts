@@ -118,4 +118,23 @@ describe('MessagesDao', () => {
     expect(repos.messages.delete('msg_1')).toBe(false);
     expect(repos.messages.count('chn_1')).toBe(0);
   });
+
+  it('deletes every message in one channel without touching another', () => {
+    const { repos } = makeStore();
+    seed(repos, 2);
+    repos.messages.create({
+      id: 'msg_other',
+      channelId: 'chn_2',
+      senderId: 'agt_2',
+      seq: 99,
+      body: 'keep me',
+    });
+
+    expect(repos.messages.deleteByChannel('chn_1')).toBe(2);
+    expect(repos.messages.listByChannel('chn_1')).toEqual([]);
+    expect(repos.messages.count('chn_2')).toBe(1);
+    expect(repos.messages.deleteByChannel('chn_1')).toBe(0);
+    // Workspace scoping means another tenant's rows are never swept.
+    expect(repos.messages.deleteByChannel('chn_2', 'other-ws')).toBe(0);
+  });
 });

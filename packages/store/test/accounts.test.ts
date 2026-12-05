@@ -162,6 +162,26 @@ describe('AccountsDao', () => {
     expect(dao.count()).toBe(1);
   });
 
+  it('disables, re-enables and reports account state idempotently', () => {
+    const { repos } = makeStore();
+    repos.accounts.create({ id: 'a1', name: 'worker' });
+
+    expect(repos.accounts.isDisabled('a1')).toBe(false);
+    expect(repos.accounts.disable('a1', 1_234)).toBe(true);
+    expect(repos.accounts.isDisabled('a1')).toBe(true);
+    // A second disable keeps the first timestamp rather than moving it.
+    expect(repos.accounts.disable('a1', 9_999)).toBe(true);
+    expect(repos.accounts.get('a1')?.disabledAt).toBe(1_234);
+
+    expect(repos.accounts.enable('a1')).toBe(true);
+    expect(repos.accounts.isDisabled('a1')).toBe(false);
+    expect(repos.accounts.get('a1')?.disabledAt).toBeNull();
+
+    expect(repos.accounts.disable('missing')).toBe(false);
+    expect(repos.accounts.enable('missing')).toBe(false);
+    expect(repos.accounts.isDisabled('missing')).toBe(false);
+  });
+
   it('moves the token watermark forward only and judges token freshness', () => {
     const { repos } = makeStore();
     repos.accounts.create({ id: 'agt_w', name: 'rotating' });

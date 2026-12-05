@@ -210,6 +210,44 @@ describe('GET /invite/<code>/agentmesh-listener.mjs', () => {
   });
 });
 
+describe('GET /invite/<code>/brain-bridge.mjs', () => {
+  it('serves the dependency-free JSONL bridge without spending a seat', async () => {
+    const { app, invite } = makeHarness();
+    const code = invite({ preset: 'coder' });
+
+    const response = await app.inject({ method: 'GET', url: `/invite/${code}/brain-bridge.mjs` });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toContain('AGENTMESH_BRAIN_CMD');
+    expect(response.body).toContain('<external_channel_message');
+    expect(response.body).toContain('"type":"text"');
+    // It must be a bridge, not a canned "status/channels/recent" menu.
+    expect(response.body).not.toContain('状态汇报');
+    expect(app.invites!.list()[0]?.uses).toBe(0);
+  });
+
+  it('answers 404 invite_invalid for unknown codes and 500 for a missing asset', async () => {
+    const { app } = makeHarness();
+    const unknown = await app.inject({ method: 'GET', url: '/invite/nope/brain-bridge.mjs' });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toEqual({ reason: 'invite_invalid' });
+
+    const broken = buildServer({
+      config: testConfig(),
+      logger: silentLogger(),
+      store: openStore(':memory:'),
+      inviteHttpOptions: { brainBridgeScript: '' },
+    });
+    apps.push(broken);
+    broken.store!.repos.channels.create({ id: 'chn_ops', name: 'ops' });
+    const code = broken.invites!.create({ preset: 'coder', channelIds: ['chn_ops'] }, 'agt_admin').code;
+    const response = await broken.inject({ method: 'GET', url: `/invite/${code}/brain-bridge.mjs` });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ reason: 'brain_bridge_unavailable' });
+  });
+});
+
 describe('GET /invite/<code>/SKILL.md', () => {
   it('renders an Agent Skills package with the invite defaults and spends no seat', async () => {
     const { app, invite } = makeHarness();
