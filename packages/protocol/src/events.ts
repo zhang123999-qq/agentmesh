@@ -75,6 +75,8 @@ export const DOMAIN_ONLY_EVENT_TYPES = [
   'channel.created',
   'channel.member.joined',
   'channel.member.left',
+  /** Admin-only physical cleanup; the audit record outlives the channel row. */
+  'channel.deleted',
   'message.created',
   'task.published',
   /**
@@ -381,6 +383,18 @@ export const channelMemberLeftPayloadSchema = z.object({
 });
 export type ChannelMemberLeftPayload = z.infer<typeof channelMemberLeftPayloadSchema>;
 
+/** Written by `channel.delete` (admin-only, empty channel only). */
+export const channelDeletedPayloadSchema = z.object({
+  channelId: z.string().min(1),
+  name: z.string().min(1),
+  deletedBy: z.string().min(1),
+  deletedAt: z.number().int().nonnegative(),
+  /** Always 0 on success; kept as evidence for the audit reader. */
+  memberCount: z.number().int().nonnegative(),
+  messagesDeleted: z.number().int().nonnegative(),
+});
+export type ChannelDeletedPayload = z.infer<typeof channelDeletedPayloadSchema>;
+
 /** Written by `message.send` (the audit twin of the `message.new` push). */
 export const messageCreatedPayloadSchema = z.object({
   messageId: z.string().min(1),
@@ -497,6 +511,7 @@ export const domainEventPayloadSchemas = {
   'channel.created': channelCreatedPayloadSchema,
   'channel.member.joined': channelMemberJoinedPayloadSchema,
   'channel.member.left': channelMemberLeftPayloadSchema,
+  'channel.deleted': channelDeletedPayloadSchema,
   'message.created': messageCreatedPayloadSchema,
   'task.published': taskPublishedPayloadSchema,
   'task.status.changed': taskStatusChangedPayloadSchema,
@@ -644,6 +659,7 @@ export const domainEventNotificationSchema = z.discriminatedUnion('type', [
   eventNotificationOf('channel.created', channelCreatedPayloadSchema),
   eventNotificationOf('channel.member.joined', channelMemberJoinedPayloadSchema),
   eventNotificationOf('channel.member.left', channelMemberLeftPayloadSchema),
+  eventNotificationOf('channel.deleted', channelDeletedPayloadSchema),
   eventNotificationOf('message.created', messageCreatedPayloadSchema),
   eventNotificationOf('task.published', taskPublishedPayloadSchema),
   eventNotificationOf('task.status.changed', taskStatusChangedPayloadSchema),

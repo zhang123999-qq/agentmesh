@@ -386,13 +386,11 @@ export class ChannelHistoryStore {
     const previousNewest = this.#newestSeq() ?? 0;
     const incoming = payload as MessageView;
     this.#apply((messages) => {
-      if (incoming.seq === undefined) return mergeMessages(messages, [incoming]);
-      // A `message.created` twin has no seq; when the real `message.new` for the
-      // same row arrives, the seq-bearing copy must win its sort position.
-      const withoutSeqlessTwin = messages.filter(
-        (message) => message.messageId !== incoming.messageId || message.seq !== undefined,
-      );
-      return mergeMessages(withoutSeqlessTwin, [incoming]);
+      // Do NOT filter a seq-less `message.created` twin here: it may already
+      // carry the only rich `toolCalls` copy while `message.new` is thin. The
+      // field-level merge lets the seq-bearing frame assign the cursor without
+      // losing the richer fields.
+      return mergeMessages(messages, [incoming]);
     });
 
     if (incoming.seq !== undefined && previousNewest > 0 && incoming.seq > previousNewest + 1) {

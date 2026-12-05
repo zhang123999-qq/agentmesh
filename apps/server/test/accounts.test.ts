@@ -763,6 +763,7 @@ describe('HTTP transport wiring', () => {
       METHODS.agent.revokeToken,
       // US-007 registers alongside the account module whenever a store is wired.
       METHODS.channel.create,
+      METHODS.channel.delete,
       METHODS.channel.join,
       METHODS.channel.leave,
       METHODS.channel.list,

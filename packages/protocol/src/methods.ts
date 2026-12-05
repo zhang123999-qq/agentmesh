@@ -32,6 +32,8 @@ export const METHODS = {
     join: 'channel.join',
     leave: 'channel.leave',
     list: 'channel.list',
+    /** Admin-only physical cleanup; refuses a channel that still has members. */
+    delete: 'channel.delete',
   },
   message: {
     send: 'message.send',
@@ -93,6 +95,7 @@ export const METHOD_NAMES = [
   METHODS.channel.join,
   METHODS.channel.leave,
   METHODS.channel.list,
+  METHODS.channel.delete,
   METHODS.message.send,
   METHODS.message.history,
   METHODS.message.streamStart,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_CACHED_MESSAGES,
+  MESSAGE_CACHE_VERSION,
   cacheKey,
   clearMessageCaches,
   dropChannelCache,
@@ -12,7 +13,7 @@ import {
   writeChannelCache,
   type CacheStorage,
 } from '../src/lib/message-cache.js';
-import type { MessageView } from '@agentmesh/sdk';
+import type { MessageToolCall, MessageView } from '@agentmesh/sdk';
 
 /**
  * Local per-channel cache: the layer that lets an F5 / cold start paint the
@@ -53,6 +54,17 @@ function message(seq: number, overrides: Partial<MessageView> = {}): MessageView
 }
 
 const scope = { workspaceId: 'ws-1', agentId: 'agt_1', channelId: 'chan-1' };
+
+function tool(id: string, overrides: Partial<MessageToolCall> = {}): MessageToolCall {
+  return {
+    id,
+    name: 'shell',
+    status: 'success',
+    startedAt: 1_700_000_000_000,
+    finishedAt: 1_700_000_000_500,
+    ...overrides,
+  };
+}
 
 describe('message cache', () => {
   it('namespaces the key by workspace, account and channel', () => {
@@ -105,6 +117,70 @@ describe('message cache', () => {
     expect(lastSeqOf([message(7), message(9), noSeq])).toBe(9);
   });
 
+  it('merges a thin live row into the rich streamed row without dropping tools', () => {
+    const thin: MessageView = {
+      messageId: 'm-42',
+      channelId: 'chan-1',
+      senderId: 'agt_ai',
+      content: '完成',
+      seq: 42,
+      createdAt: 1_700_000_000_042,
+    };
+    const rich: MessageView = {
+      ...thin,
+      body: '完成',
+      toolCalls: [
+        tool('call_1', { name: 'shell', output: 'v22.23.2', title: '检查 Node' }),
+        tool('call_2', { name: 'read_file', output: '5 acceptance cases loaded' }),
+      ],
+    };
+
+    // Both orders must end with the full card and keep the original cursor.
+    for (const merged of [mergeMessages([thin], [rich]), mergeMessages([rich], [thin])]) {
+      expect(merged).toHaveLength(1);
+      expect(merged[0]?.seq).toBe(42);
+      expect(merged[0]?.createdAt).toBe(thin.createdAt);
+      expect(merged[0]?.toolCalls).toHaveLength(2);
+      expect(merged[0]?.toolCalls?.[0]?.output).toBe('v22.23.2');
+      expect(merged[0]?.toolCalls?.[1]?.name).toBe('read_file');
+    }
+  });
+
+  it('field-merges equal-length tool lists instead of letting the thin copy win', () => {
+    const thin = message(43, {
+      toolCalls: [tool('call_1', { status: 'running', finishedAt: undefined })],
+    });
+    const rich = message(43, {
+      toolCalls: [tool('call_1', { status: 'success', output: 'done', finishedAt: 1_700_000_001_000 })],
+    });
+
+    const merged = mergeMessages([thin], [rich]);
+    expect(merged[0]?.toolCalls).toHaveLength(1);
+    expect(merged[0]?.toolCalls?.[0]).toMatchObject({
+      status: 'success',
+      output: 'done',
+      finishedAt: 1_700_000_001_000,
+    });
+  });
+
+  it('preserves the assigned seq when a seq-less twin arrives first', () => {
+    const twin = { ...message(0), messageId: 'm-live', seq: undefined, content: 'live' };
+    const durable = { ...twin, body: 'live reply', seq: 77 };
+    const merged = mergeMessages([twin], [durable]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.seq).toBe(77);
+    expect(merged[0]?.messageId).toBe('m-live');
+  });
+
+  it('uses cache version 2 and discards a poisoned v1 entry', () => {
+    expect(MESSAGE_CACHE_VERSION).toBe(2);
+    const storage = fakeStorage({
+      [cacheKey(scope)]: JSON.stringify({ v: 1, messages: [message(1)] }),
+    });
+    expect(readChannelCache(storage, scope)).toBeNull();
+    expect(storage.getItem(cacheKey(scope))).toBeNull();
+  });
+
   it('merges a new page into the previous entry instead of replacing it', () => {
     const storage = fakeStorage();
     writeChannelCache(storage, scope, [message(1), message(2)]);
@@ -119,17 +195,17 @@ describe('message cache', () => {
     expect(corrupt.getItem(cacheKey(scope))).toBeNull();
 
     const foreign = fakeStorage({
-      [cacheKey(scope)]: JSON.stringify({ v: 1, messages: [message(1, { channelId: 'other' })] }),
+      [cacheKey(scope)]: JSON.stringify({ v: 2, messages: [message(1, { channelId: 'other' })] }),
     });
     expect(readChannelCache(foreign, scope)).toBeNull();
 
     const oldVersion = fakeStorage({
-      [cacheKey(scope)]: JSON.stringify({ v: 0, messages: [message(1)] }),
+      [cacheKey(scope)]: JSON.stringify({ v: 1, messages: [message(1)] }),
     });
     expect(readChannelCache(oldVersion, scope)).toBeNull();
 
     const garbageRows = fakeStorage({
-      [cacheKey(scope)]: JSON.stringify({ v: 1, messages: [{ nope: true }] }),
+      [cacheKey(scope)]: JSON.stringify({ v: 2, messages: [{ nope: true }] }),
     });
     expect(readChannelCache(garbageRows, scope)).toBeNull();
   });

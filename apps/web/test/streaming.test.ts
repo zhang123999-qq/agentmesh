@@ -313,6 +313,84 @@ describe('ChannelHistoryStore streaming', () => {
     store.dispose();
     expect(client.listenerCount('message.stream.delta')).toBe(0);
   });
+
+  it('keeps both tool cards when two thin message.new frames beat their stream.finished', async () => {
+    const storage = fakeStorage();
+    const client = fakeClient();
+    const store = new ChannelHistoryStore({
+      client: client as unknown as AgentMeshClient,
+      scope,
+      ready: true,
+      storage,
+      liveFlushMs: 0,
+    });
+    store.start();
+    await flush();
+
+    const calls: Array<{ id: string; seq: number }> = [
+      { id: 'msg_101', seq: 101 },
+      { id: 'msg_102', seq: 102 },
+    ];
+    for (const [index, item] of calls.entries()) {
+      const streamId = `strm_${String(index + 1)}`;
+      client.emit('message.stream.started', started({ streamId, startedAt: 1_000 + index * 100 }));
+      client.emit(
+        'message.stream.delta',
+        delta({ streamId, deltaSeq: 1, textDelta: `第${String(index + 1)}条`, at: 1_100 + index * 100 }),
+      );
+      // The race: the durable row's thin fan-out wins the network before the
+      // rich finish frame. `message.new` has `content`, no `toolCalls`.
+      client.emit('message.new', {
+        messageId: item.id,
+        channelId: 'chan-1',
+        senderId: 'agt_ai',
+        content: `第${String(index + 1)}条完成`,
+        seq: item.seq,
+        createdAt: 1_200 + index * 100,
+      });
+      client.emit(
+        'message.stream.finished',
+        finished({
+          streamId,
+          messageId: item.id,
+          seq: item.seq,
+          text: `第${String(index + 1)}条完成`,
+          createdAt: 1_200 + index * 100,
+          toolCalls: [
+            tool({
+              id: `call_${String(index)}_a`,
+              name: 'shell',
+              status: 'success',
+              output: 'v22.23.2',
+              finishedAt: 1_300,
+            }),
+            tool({
+              id: `call_${String(index)}_b`,
+              name: 'read_file',
+              status: 'success',
+              output: '5 acceptance cases loaded',
+              finishedAt: 1_400,
+            }),
+          ],
+        }),
+      );
+    }
+
+    const snapshot = store.getSnapshot();
+    expect(snapshot.streams).toHaveLength(0);
+    expect(snapshot.messages.map((m) => m.seq)).toEqual([101, 102]);
+    for (const message of snapshot.messages) {
+      expect(message.toolCalls).toHaveLength(2);
+      expect(message.toolCalls?.[0]?.output).toBe('v22.23.2');
+      expect(message.toolCalls?.[1]?.name).toBe('read_file');
+    }
+
+    const cached = readChannelCache(storage, scope);
+    expect(cached?.messages.map((m) => m.seq)).toEqual([101, 102]);
+    expect(cached?.messages.every((m) => (m.toolCalls?.length ?? 0) === 2)).toBe(true);
+
+    store.dispose();
+  });
 });
 
 describe('message cache under quota pressure', () => {

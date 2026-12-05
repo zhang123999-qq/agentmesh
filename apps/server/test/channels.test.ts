@@ -595,6 +595,109 @@ describe('message.send', () => {
 });
 
 // ---------------------------------------------------------------------------
+// channel.delete
+// ---------------------------------------------------------------------------
+
+interface DeleteResult {
+  channelId: string;
+  deleted: true;
+  memberCount: 0;
+  messagesDeleted: number;
+  seq: number;
+}
+
+describe('channel.delete', () => {
+  it('rejects an agent even after the channel is empty', async () => {
+    const h = makeHarness();
+    const alice = await h.register('alice');
+    const created = resultOf<ChannelResult>(
+      await h.call(METHODS.channel.create, { name: 'agent-owned' }, { token: alice.token }),
+    );
+    await h.call(
+      METHODS.channel.leave,
+      { channelId: created.channel.channelId },
+      { token: alice.token },
+    );
+
+    const error = errorOf(
+      await h.call(
+        METHODS.channel.delete,
+        { channelId: created.channel.channelId },
+        { token: alice.token },
+      ),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.Forbidden);
+  });
+
+  it('refuses a channel with members and leaves every row untouched', async () => {
+    const h = makeHarness();
+    const admin = await h.register('admin', 'admin');
+    const created = resultOf<ChannelResult>(
+      await h.call(METHODS.channel.create, { name: 'busy' }, { token: admin.token }),
+    );
+    const channelId = created.channel.channelId;
+    resultOf<MessageResult>(
+      await h.call(METHODS.message.send, { channelId, body: 'keep me' }, { token: admin.token }),
+    );
+
+    const error = errorOf(
+      await h.call(METHODS.channel.delete, { channelId }, { token: admin.token }),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.InvalidState);
+    expect(error.data).toMatchObject({
+      channelId,
+      reason: 'channel_not_empty',
+      memberCount: 1,
+    });
+    expect(h.repos.channels.get(channelId, 'default')).toBeDefined();
+    expect(h.repos.messages.count(channelId)).toBe(1);
+  });
+
+  it('deletes an empty channel, its messages/members and writes the audit event', async () => {
+    const h = makeHarness();
+    const admin = await h.register('admin', 'admin');
+    const created = resultOf<ChannelResult>(
+      await h.call(METHODS.channel.create, { name: 'qa-temp' }, { token: admin.token }),
+    );
+    const channelId = created.channel.channelId;
+    resultOf<MessageResult>(
+      await h.call(METHODS.message.send, { channelId, body: 'orphan' }, { token: admin.token }),
+    );
+    await h.call(METHODS.channel.leave, { channelId }, { token: admin.token });
+    expect(h.repos.channelMembers.count(channelId)).toBe(0);
+
+    const result = resultOf<DeleteResult>(
+      await h.call(METHODS.channel.delete, { channelId }, { token: admin.token }),
+    );
+    expect(result).toMatchObject({
+      channelId,
+      deleted: true,
+      memberCount: 0,
+      messagesDeleted: 1,
+    });
+    expect(h.repos.channels.get(channelId, 'default')).toBeUndefined();
+    expect(h.repos.messages.count(channelId)).toBe(0);
+    expect(h.repos.channelMembers.count(channelId)).toBe(0);
+
+    const log = h.events.loadAggregate(`channel:${channelId}`);
+    expect(log.at(-1)?.type).toBe('channel.deleted');
+    expect(log.at(-1)?.seq).toBe(result.seq);
+    expect(log.at(-1)?.payload).toMatchObject({
+      channelId,
+      name: 'qa-temp',
+      deletedBy: admin.agentId,
+      memberCount: 0,
+      messagesDeleted: 1,
+    });
+
+    const missing = errorOf(
+      await h.call(METHODS.channel.delete, { channelId }, { token: admin.token }),
+    );
+    expect(missing.code).toBe(JsonRpcErrorCode.NotFound);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
 
@@ -611,6 +714,7 @@ describe('module wiring', () => {
         METHODS.channel.join,
         METHODS.channel.leave,
         METHODS.channel.list,
+        METHODS.channel.delete,
         METHODS.message.send,
       ]),
     );

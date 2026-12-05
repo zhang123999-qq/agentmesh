@@ -17,11 +17,25 @@
  * to `messageId` for live frames that arrive without one).
  */
 
-import type { MessageView } from '@agentmesh/sdk';
+import type { MessageToolCall, MessageView } from '@agentmesh/sdk';
 
-/** Bumped when the payload shape changes; older entries are dropped, not read. */
-export const MESSAGE_CACHE_VERSION = 1;
+/**
+ * Bumped when the payload shape or merge semantics change; older entries are
+ * dropped, not read.
+ *
+ * v2 (2026-12-05): a thin `message.new` (no `toolCalls`) that arrived before
+ * `message.stream.finished` used to poison the cache. The new merge keeps the
+ * richer copy, so every v1 entry must be discarded once and rebuilt from
+ * `message.history`.
+ */
+export const MESSAGE_CACHE_VERSION = 2;
 
+/**
+ * Key namespace. Deliberately kept at `v1` even though the payload is now v2:
+ * the existing keys are where the poisoned entries live, and keeping the same
+ * key means `readChannelCache` drops them immediately instead of leaving a
+ * cross-account cache behind on logout.
+ */
 export const MESSAGE_CACHE_KEY_PREFIX = 'agentmesh.messages.v1';
 
 /** How many messages per channel survive in the cache. */
@@ -90,27 +104,150 @@ export function compareMessages(a: MessageView, b: MessageView): number {
   return aSeq === undefined ? 1 : -1;
 }
 
+/** The visible text of a row, whichever field the producer used. */
+function textOf(message: MessageView): string {
+  return message.body ?? message.content ?? '';
+}
+
+/**
+ * Pick the more complete text without letting an unrelated longer string win.
+ *
+ * `message.new` carries `content` and `message.history` carries `body`; a
+ * streamed push can also be a prefix of the durable row. When one value is a
+ * strict prefix of the other, the longer one is the completed copy. Two
+ * unrelated values keep the earlier one, which is the authoritative page the
+ * caller merged first.
+ */
+function richerText(previous: string, incoming: string): string {
+  if (incoming.length === 0) return previous;
+  if (previous.length === 0) return incoming;
+  if (incoming.length > previous.length && incoming.startsWith(previous)) return incoming;
+  if (previous.length > incoming.length && previous.startsWith(incoming)) return previous;
+  return previous;
+}
+
+/** How complete one tool step is; used only to pick a merge base. */
+function toolDetailScore(call: MessageToolCall): number {
+  let score = call.status === 'running' ? 0 : 2;
+  for (const value of [call.title, call.input, call.output]) {
+    if (value !== undefined && value.length > 0) score += 1;
+  }
+  if (call.finishedAt !== undefined) score += 1;
+  return score;
+}
+
+function toolListScore(calls: readonly MessageToolCall[] | undefined): number {
+  if (calls === undefined || calls.length === 0) return 0;
+  return calls.length * 100 + calls.reduce((total, call) => total + toolDetailScore(call), 0);
+}
+
+/** Field-level merge of one step that exists in both copies. */
+function mergeToolCall(previous: MessageToolCall, incoming: MessageToolCall): MessageToolCall {
+  const status =
+    previous.status === 'running' && incoming.status !== 'running'
+      ? incoming.status
+      : previous.status;
+  const title = richerText(previous.title ?? '', incoming.title ?? '');
+  const input = richerText(previous.input ?? '', incoming.input ?? '');
+  const output = richerText(previous.output ?? '', incoming.output ?? '');
+  return {
+    ...previous,
+    ...incoming,
+    status,
+    ...(title.length === 0 ? {} : { title }),
+    ...(input.length === 0 ? {} : { input }),
+    ...(output.length === 0 ? {} : { output }),
+    // The first observation of a step is its real start; a later frame must
+    // not move the elapsed-time baseline forward.
+    startedAt: Math.min(previous.startedAt, incoming.startedAt),
+    ...(previous.finishedAt === undefined && incoming.finishedAt === undefined
+      ? {}
+      : { finishedAt: Math.max(previous.finishedAt ?? 0, incoming.finishedAt ?? 0) }),
+  };
+}
+
+/**
+ * Merge two `toolCalls` arrays by step id.
+ *
+ * The longer list is the base (it has the call order the server persisted);
+ * matching steps are merged field by field, and any step missing from the base
+ * is appended. An empty/thin list can therefore never erase a rich one.
+ */
+function mergeToolCalls(
+  previous: readonly MessageToolCall[] | undefined,
+  incoming: readonly MessageToolCall[] | undefined,
+): MessageToolCall[] | undefined {
+  const previousCalls = previous ?? [];
+  const incomingCalls = incoming ?? [];
+  if (previousCalls.length === 0 && incomingCalls.length === 0) return undefined;
+  if (previousCalls.length === 0) return [...incomingCalls];
+  if (incomingCalls.length === 0) return [...previousCalls];
+
+  const incomingIsBase = toolListScore(incomingCalls) >= toolListScore(previousCalls);
+  const base = incomingIsBase ? incomingCalls : previousCalls;
+  const supplement = incomingIsBase ? previousCalls : incomingCalls;
+  const byId = new Map(supplement.map((call) => [call.id, call]));
+  const seen = new Set<string>();
+  const merged: MessageToolCall[] = base.map((call) => {
+    seen.add(call.id);
+    const other = byId.get(call.id);
+    return other === undefined ? call : mergeToolCall(other, call);
+  });
+  for (const call of supplement) {
+    if (!seen.has(call.id)) merged.push(call);
+  }
+  return merged;
+}
+
+/** Merge two rows that describe the same message (`messageId` or `seq`). */
+function mergeMessage(previous: MessageView, incoming: MessageView): MessageView {
+  const text = richerText(textOf(previous), textOf(incoming));
+  const hasBody = previous.body !== undefined || incoming.body !== undefined;
+  const hasContent = previous.content !== undefined || incoming.content !== undefined;
+  const toolCalls = mergeToolCalls(previous.toolCalls, incoming.toolCalls);
+  return {
+    ...previous,
+    ...incoming,
+    // Identity and the assigned cursor are one-time facts: never let a later
+    // thin frame move them (or blank them out).
+    messageId: previous.messageId,
+    channelId: previous.channelId,
+    senderId: previous.senderId,
+    ...(hasBody ? { body: text } : {}),
+    ...(hasContent ? { content: text } : {}),
+    seq: previous.seq ?? incoming.seq,
+    createdAt: previous.createdAt,
+    ...(toolCalls === undefined ? {} : { toolCalls }),
+  };
+}
+
 /**
  * Merge any number of message pages into one ascending, de-duplicated list.
  *
  * `seq` is the identity when both sides have one (a live push and its history
  * row are the same line); `messageId` catches pushes that arrive without a seq.
- * Earlier arguments win on collision, so callers pass the authoritative page
- * last only when they want its copy — the rendered body is identical either way.
+ * Duplicate rows are **field-merged**, never dropped: a thin `message.new`
+ * (no `toolCalls`) can arrive before the rich `message.stream.finished` row,
+ * and either order must end with the full tool card. Earlier arguments win
+ * only for identity/timestamps and unrelated text; richer tool calls and a
+ * clear prefix extension win.
  */
 export function mergeMessages(...pages: MessageView[][]): MessageView[] {
-  const seenSeq = new Set<number>();
-  const seenId = new Set<string>();
   const merged: MessageView[] = [];
   for (const message of pages.flat().slice().sort(compareMessages)) {
-    if (seenId.has(message.messageId)) continue;
-    const seq = message.seq;
-    if (seq !== undefined && seenSeq.has(seq)) continue;
-    if (seq !== undefined) seenSeq.add(seq);
-    seenId.add(message.messageId);
-    merged.push(message);
+    const index = merged.findIndex(
+      (candidate) =>
+        candidate.messageId === message.messageId ||
+        (message.seq !== undefined && candidate.seq === message.seq),
+    );
+    if (index === -1) {
+      merged.push(message);
+      continue;
+    }
+    const previous = merged[index];
+    if (previous !== undefined) merged[index] = mergeMessage(previous, message);
   }
-  return merged;
+  return merged.sort(compareMessages);
 }
 
 /** Keep the newest `max` messages (the tail of the ascending list). */

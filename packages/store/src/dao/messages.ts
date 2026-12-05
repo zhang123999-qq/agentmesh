@@ -215,6 +215,17 @@ export class MessagesDao {
     return result.changes > 0;
   }
 
+  /** Delete the whole message history of a channel (admin cleanup). */
+  deleteByChannel(
+    channelId: string,
+    workspaceId: string = DEFAULT_WORKSPACE_ID,
+  ): number {
+    const result = this.db
+      .prepare('DELETE FROM messages WHERE channel_id = ? AND workspace_id = ?')
+      .run(channelId, workspaceId);
+    return result.changes;
+  }
+
   count(channelId: string, workspaceId: string = DEFAULT_WORKSPACE_ID): number {
     const row = this.db
       .prepare('SELECT COUNT(*) AS count FROM messages WHERE channel_id = ? AND workspace_id = ?')

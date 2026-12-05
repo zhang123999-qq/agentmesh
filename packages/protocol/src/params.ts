@@ -91,6 +91,12 @@ export const messageHistoryParamsSchema = z.object({
 });
 export type MessageHistoryParams = z.infer<typeof messageHistoryParamsSchema>;
 
+/** Admin-only destructive cleanup (`channel.delete`). */
+export const channelDeleteParamsSchema = z.object({
+  channelId: z.string().min(1).max(128),
+});
+export type ChannelDeleteParams = z.infer<typeof channelDeleteParamsSchema>;
+
 /**
  * Streaming assistant reply params (v1.1). The schemas carry wire-level limits
  * only; the server re-validates and enforces the stateful caps (5 live streams

@@ -5,6 +5,7 @@ import {
   JsonRpcErrorCode,
   createJsonRpcRequest,
 } from '@agentmesh/protocol';
+import { CURRENT_SCHEMA_VERSION, openStore } from '@agentmesh/store';
 import type { FastifyInstance } from 'fastify';
 
 import { buildServer } from '../src/app.js';
@@ -41,7 +42,25 @@ describe('buildServer', () => {
       version: '1.2.3',
       protocolVersion: PROTOCOL_VERSION,
       uptime: 12.5,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
     });
+    expect(Number.isInteger(response.json().schemaVersion)).toBe(true);
+  });
+
+  it('reports the schema version recorded in a wired SQLite store', async () => {
+    const { db, repos } = openStore(':memory:');
+    const app = track(
+      buildServer({
+        config: testConfig(),
+        logger: silentLogger(),
+        store: { db, repos },
+      }),
+    );
+
+    const response = await app.inject({ method: 'GET', url: '/health' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(Number.isInteger(response.json().schemaVersion)).toBe(true);
   });
 
   it('dispatches a JSON-RPC request over POST /rpc', async () => {

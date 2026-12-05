@@ -363,7 +363,7 @@ export default function ChannelsPage() {
                           <AssistantMessageBody message={msg} />
                         ) : (
                           <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                            {msg.content ?? msg.body ?? ''}
+                            {msg.body ?? msg.content ?? ''}
                           </div>
                         )}
                         {msg.replyToMessageId && (

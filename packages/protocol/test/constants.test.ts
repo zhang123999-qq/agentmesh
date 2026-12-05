@@ -61,7 +61,7 @@ describe('error codes', () => {
 describe('method names', () => {
   it('lists every public method exactly once', () => {
     expect(new Set(METHOD_NAMES).size).toBe(METHOD_NAMES.length);
-    expect(METHOD_NAMES).toHaveLength(37);
+    expect(METHOD_NAMES).toHaveLength(38);
   });
 
   it('contains the required method names', () => {
@@ -73,6 +73,7 @@ describe('method names', () => {
       'channel.join',
       'channel.leave',
       'channel.list',
+      'channel.delete',
       'message.send',
       'message.history',
       'task.publish',

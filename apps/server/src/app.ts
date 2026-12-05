@@ -20,7 +20,7 @@
 
 import { EventStore } from '@agentmesh/core';
 import { JsonRpcErrorCode, METHODS, PROTOCOL_VERSION, ProtocolError } from '@agentmesh/protocol';
-import { type AgentMeshDatabase, type Repositories } from '@agentmesh/store';
+import { type AgentMeshDatabase, type Repositories, CURRENT_SCHEMA_VERSION, readSchemaVersion } from '@agentmesh/store';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
@@ -632,6 +632,9 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
       uptime: Math.round(uptime() * 1000) / 1000,
       nodeEnv: config.nodeEnv,
       timestamp: new Date().toISOString(),
+      // Read-only schema evidence for external acceptance probes. Exposes only
+      // the integer version — never table names, migration SQL or row data.
+      schemaVersion: store === undefined ? CURRENT_SCHEMA_VERSION : readSchemaVersion(store.db),
       // US-021C: coarse integrity state; never payloads or secrets.
       hashChain: app.hashChain?.state.status ?? 'unchecked',
     };

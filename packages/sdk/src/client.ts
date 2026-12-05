@@ -23,6 +23,7 @@ import {
   type AgentRevokeTokenParams,
   type AgentRevokeTokenResult,
   type ChannelCreatedPayload,
+  type ChannelDeletedPayload,
   type ChannelMemberJoinedPayload,
   type ChannelMemberLeftPayload,
   type DomainEventNotification,
@@ -84,6 +85,8 @@ import type {
   ChannelListResult,
   ChannelView,
   CreateChannelParams,
+  DeleteChannelParams,
+  DeleteChannelResult,
   GetTaskParams,
   JoinChannelParams,
   ListAccountsParams,
@@ -247,6 +250,7 @@ export interface EventPayloadMap {
   'channel.created': ChannelCreatedPayload;
   'channel.member.joined': ChannelMemberJoinedPayload;
   'channel.member.left': ChannelMemberLeftPayload;
+  'channel.deleted': ChannelDeletedPayload;
   'message.created': MessageCreatedPayload;
   'task.published': TaskPublishedPayload;
   'task.status.changed': TaskStatusChangedPayload;
@@ -622,6 +626,11 @@ export class AgentMeshClient {
 
   listChannels(params: ListChannelsParams = {}): Promise<ChannelListResult> {
     return this.#request(METHODS.channel.list, params);
+  }
+
+  /** Admin-only: physically delete an empty channel and its orphaned rows. */
+  deleteChannel(params: DeleteChannelParams): Promise<DeleteChannelResult> {
+    return this.#request(METHODS.channel.delete, params);
   }
 
   sendMessage(params: SendMessageParams): Promise<SendMessageResult> {

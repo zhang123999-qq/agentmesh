@@ -611,6 +611,22 @@ function ensureSchemaVersionTable(db: AgentMeshDatabase): void {
 /** Version recorded in the ledger (0 = fresh database). */
 export function getSchemaVersion(db: AgentMeshDatabase): number {
   ensureSchemaVersionTable(db);
+  return querySchemaVersion(db);
+}
+
+/**
+ * Read-only variant for health probes: never creates the ledger table and
+ * never writes. Returns 0 if the ledger does not exist yet.
+ */
+export function readSchemaVersion(db: AgentMeshDatabase): number {
+  try {
+    return querySchemaVersion(db);
+  } catch {
+    return 0;
+  }
+}
+
+function querySchemaVersion(db: AgentMeshDatabase): number {
   const row = db
     .prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_version')
     .get() as { version: number } | undefined;

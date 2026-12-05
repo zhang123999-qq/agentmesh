@@ -233,6 +233,19 @@ export interface ListChannelsParams {
   readonly offset?: number;
 }
 
+export interface DeleteChannelParams {
+  readonly channelId: string;
+}
+
+export interface DeleteChannelResult {
+  readonly channelId: string;
+  readonly deleted: true;
+  readonly memberCount: 0;
+  readonly messagesDeleted: number;
+  /** `seq` of the `channel.deleted` audit event. */
+  readonly seq: number;
+}
+
 export interface SendMessageParams {
   readonly channelId: string;
   readonly body: string;
