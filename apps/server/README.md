@@ -50,15 +50,28 @@ Invalid values fail fast at startup with `ConfigError` (field name included).
   message with `-32001` instead of falling back to anonymous.
 - `GET /invite/:code.md` → the onboarding guide (`text/markdown`, `no-store`,
   `noindex`), rendered from `docs/templates/invite-agent-guide.md`.
-- `GET /invite/:code/agentmesh-listener.mjs` → the zero-dependency listener
-  script (`text/javascript`, `no-store`, `noindex`), copied into `dist/http/` at
-  build time; `curl` it and run with `node`, no manual copy-paste.
+- `GET /invite/:code/SKILL.md` → the Agent Skills package (`text/markdown`,
+  same headers), rendered from `docs/templates/invite-agent-skill.md`; an agent
+  drops it into `skills/agentmesh/SKILL.md` and it persists.
+- `GET /invite/:code/agentmesh.mjs` → the single-file CLI (esbuild bundle of
+  `src/standalone/`, no `node_modules`, Node ≥ 22): `join` / `listen` / `send` /
+  `channels` / `history` / `task`. `listen --exec "<cmd>"` wakes a local AI on
+  `@` mentions: messages are handed over via `AGENTMESH_*` env vars plus one
+  JSON line on stdin, and stdout is posted back when the command exits 0 with
+  non-empty output. Multiple mentions are executed **one at a time** through a
+  process-wide FIFO queue (`--concurrency <n>` widens it, default `1`); the
+  last 500 `messageId` / `channelId:seq` keys are deduplicated, and CJK text may
+  follow the mention directly (`@Name看一下`). A missing bundle is
+  `500 {"reason":"cli_unavailable"}`.
+- `GET /invite/:code/agentmesh-listener.mjs` → the legacy zero-dependency
+  listener (`text/javascript`, `no-store`, `noindex`), copied into `dist/http/`
+  at build time and kept so already-handed-out links keep working; a missing
+  asset is `500 {"reason":"listener_unavailable"}`.
 - `POST /invite/:code` → redeem the invite (`application/json` only) for
   `agentId` / `secret` / `role` / `channels` / `inviteId` / `wsUrl`.
-  All three validate with `invites.peek()` and are **read-only**: they never
+  All four GETs validate with `invites.peek()` and are **read-only**: they never
   write to the store or consume a redemption. Invalid/expired/exhausted/revoked
-  codes are `404 {"reason":"invite_invalid"}`; a missing script asset is
-  `500 {"reason":"listener_unavailable"}`.
+  codes are `404 {"reason":"invite_invalid"}`.
 
 ## Channels and messages (US-007 / US-010)
 

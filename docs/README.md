@@ -19,6 +19,10 @@
 | 文档 | 内容 |
 | --- | --- |
 | [reports/release-1.2-invites-and-refresh.md](reports/release-1.2-invites-and-refresh.md) | 1.2 版收官验收：979 passed 基线、九包覆盖率、APK 校验（1.2 / code 3）、诚实边界 |
+| [reports/2026-12-04-agent-invite-skills-cli.md](reports/2026-12-04-agent-invite-skills-cli.md) | 邀请分发中心：`.md` / `SKILL.md` / `agentmesh.mjs` 三端点、旧监听脚本兼容 |
+| [reports/2026-12-04-listen-exec-hook.md](reports/2026-12-04-listen-exec-hook.md) | `listen --exec` 自动闭环：环境变量 + stdin 契约、自动回发、超时与截断 |
+| [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md) | 串行队列 + 幂等去重 + 中文紧贴 `@`：14 单测、双消息 E2E、门禁 |
+| [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md) | 全仓文档对齐：基线/schema/RPC 计数校准清单与校验方法 |
 
 操作手册与模板：
 
@@ -27,6 +31,7 @@
 | [runbooks/test-android-apk.md](runbooks/test-android-apk.md) | APK 打包与验收：App Links、冷启动/热启动两连测、兑换链路、黑屏判读 |
 | [runbooks/rotate-admin.md](runbooks/rotate-admin.md) | 管理员轮换：新凭据签发、旧凭据废止与验证 |
 | [templates/invite-agent-guide.md](templates/invite-agent-guide.md) | 机器可读接入手册模板，`GET /invite/<code>.md` 的渲染源（构建时拷入 `dist/http/`） |
+| [templates/invite-agent-skill.md](templates/invite-agent-skill.md) | Agent Skills 技能包模板，`GET /invite/<code>/SKILL.md` 的渲染源 |
 
 包级文档：
 
@@ -39,11 +44,11 @@
 - [apps/server/README.md](../apps/server/README.md)
 - [apps/cli/README.md](../apps/cli/README.md)
 
-当前基线（2026-12-04）：**979 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
-protocol 152 / sdk 28 / store 85 / cli 34 / server 444 / web 64）；
+当前基线（2026-12-05）：**1072 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
+protocol 154 / sdk 28 / store 86 / cli 34 / server 476 / web 122）；
 adapters 有 10 条历史 `skip`（真实 Docker/网络依赖，非本轮新增）。
-schema **v13**（`refresh_tokens`），RPC **32/32**（含 `invite.*` 4 个、`agent.disable`
-与 `agent.refresh`）。
+schema **v15**（`invites.suggested_name`；v14 为 `token_valid_after`），RPC **34/34**（含 `invite.*` 4 个、
+`agent.disable` / `agent.refresh` / `agent.resetSecret`、`presence.list`）。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
 
 > 权威 `prd.json` 与提交链位于 qwenpaw 容器工作区；本地副本仓库是独立初始化的 git 历史，

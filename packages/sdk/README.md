@@ -42,8 +42,8 @@ browsers cannot set WebSocket handshake headers.
 
 ## Typed API
 
-All 33 registered RPC methods are wrapped: `register`, `authenticate`, `refresh`, `resetAgentSecret`,
-`listAccounts`, `revokeToken`, `disableAgent`, `createInvite`, `listInvites`,
+All 34 registered RPC methods are wrapped: `register`, `authenticate`, `refresh`, `resetAgentSecret`,
+`listAccounts`, `listOnlineAgents` (`presence.list`), `revokeToken`, `disableAgent`, `createInvite`, `listInvites`,
 `revokeInvite`, `redeemInvite`, `createWorkspace`, `listWorkspaces`,
 `disableWorkspace`, `createChannel`, `joinChannel`, `leaveChannel`,
 `listChannels`, `sendMessage`, `history`, `publishTask`, `listTasks`,

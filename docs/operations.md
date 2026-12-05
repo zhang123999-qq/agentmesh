@@ -282,9 +282,9 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
   在容器/Caddy origin 上跑 e2e（BASE_URL）——这些 CI 默认 job 不覆盖，须人工在 Docker 环境执行并签字。
 - 失败排查：CI badge → Actions 运行日志；本地复现命令见 README「持续集成（CI）」。
 
-## 数据库迁移（v1 → v13）
+## 数据库迁移（v1 → v15）
 
-- **当前 schema 版本：v13**（`CURRENT_SCHEMA_VERSION`）。迁移幂等，启动自动执行；独立命令：
+- **当前 schema 版本：v15**（`CURRENT_SCHEMA_VERSION`）。迁移幂等，启动自动执行；独立命令：
   `node apps/server/dist/cli/migrate.js --db <path>`（或容器内 `docker compose exec server ...`）。
 - 版本脉络（详见各包 README 与 changelog）：
 
@@ -295,6 +295,8 @@ docker compose logs -f sandbox-worker      # 每个任务的日志行都带 task
   | v11 | `revoked_tokens` 撤销持久化（重启后仍失效） |
   | v12 | `invites` 一次性邀请码 + `accounts.disabled_at`（停用账号） |
   | v13 | `refresh_tokens` 刷新令牌（只存 SHA-256，默认 90 天滚动，可轮换） |
+  | v14 | `accounts.token_valid_after`：`agent.resetSecret` 的 JWT 水位线（`iat` 早于水位即 `-32001`） |
+  | v15 | `invites.suggested_name`：签发时可钉死推荐注册名，手册直接告诉模型 `join --name` 用什么 |
 
 - **前向不可逆**：本仓库不提供 down migration。**升级前务必备份**（见「备份与恢复」）：
   迁移失败时用备份替换 `agentmesh.db`（先移除 `-wal`/`-shm`）即可回到迁移前状态。

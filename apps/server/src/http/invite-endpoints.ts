@@ -34,7 +34,7 @@ import {
  * - `POST /invite/<code>` — atomic redemption (`application/json`), the only
  *   route that spends a seat.
  *
- * The three GETs use `invites.peek()`: unknown / expired / revoked / exhausted
+ * The four GETs use `invites.peek()`: unknown / expired / revoked / exhausted
  * codes all answer one uniform `404 {"reason":"invite_invalid"}` and every
  * response is `no-store` + `noindex`.
  */

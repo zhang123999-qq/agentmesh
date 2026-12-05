@@ -1,12 +1,30 @@
 # 当前状态
 
-## 最新（2026-12-04）
+## 最新（2026-12-05）
+
+| 范围 | 状态 | 说明 |
+| --- | --- | --- |
+| 独立 CLI 分发 | **完成（本地 + e2e）** | `GET /invite/<code>/agentmesh.mjs` 单文件 CLI（esbuild、零 `node_modules`、Node ≥ 22）：`join` / `listen` / `send` / `channels` / `history` / `task`；`GET /invite/<code>/SKILL.md` 标准 Agent Skills 包；旧 `agentmesh-listener.mjs` 兼容保留 |
+| `listen --exec` 自动闭环 | **完成（本地 + 子进程 e2e）** | 收到 `@` 把消息经环境变量 + stdin 一行 JSON 交给外部命令，退出码 0 且 stdout 非空时自动回发；`--exec-timeout` 默认 300s、stdout/stderr 各 1 MiB、回发超 4000 字符截断 |
+| 串行队列 + 幂等去重 | **完成（单测 + 双消息 e2e）** | 进程级 FIFO 队列默认并发 1、`--concurrency <n>` 放宽；最近 500 条 `messageId`/`channelId:seq` 去重；队列跨重连存活，任务失败不阻塞后续 |
+| 中文紧贴 `@` | **完成（单测 + e2e）** | 名称后不紧跟 `[A-Za-z0-9_-]` 即算提及：`@QwenPaw-Coder看一下` 命中，`@QwenPaw-CoderExtra` / `-2` / 邮箱不误伤 |
+
+基线：**1072 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 154 /
+sdk 28 / store 86 / cli 34 / server 476 / web 122）。adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **34/34**。schema 版本：**v15**。
+`npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
+
+本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
+[reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md)；
+文档口径校准清单见 [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md)。
+
+### 2026-12-04 存量（仍有效）
 
 | 范围 | 状态 | 说明 |
 | --- | --- | --- |
 | 邀请体系 P1 | **完成（本地验证 + 真机验收）** | v12 迁移、`invite.create/list/revoke/redeem`、一次性邀请码、`/dashboard/agents`、`/join` 兑换页、`agentmesh invite create` |
 | 邀请体系 P2 | **完成（本地验证）** | 9 档身份预设（`custom` / `security_test` / `auditor` / `operator` / `coder` / `orchestrator` / `reviewer` / `qa` / `mobile_operator`），别名归一化后入库；预设决定 role、技能表与默认频道 |
-| 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（只读不扣次数，`text/markdown` + `no-store` + `noindex`）、`GET /invite/<code>/agentmesh-listener.mjs`（零依赖监听脚本，同源只读校验）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板与脚本构建时拷入 `dist/http/`，脚本有 e2e（`spawn node` 与真实服务端联调）防手册漂移 |
+| 邀请体系 P3 | **完成（本地验证，HTTP 实测）** | `GET /invite/<code>.md`（手册，只读不扣次数）、`/SKILL.md`（Agent Skills 包）、`/agentmesh.mjs`（单文件 CLI）、旧 `/agentmesh-listener.mjs`（兼容）、`POST /invite/<code>`（强制 JSON，兑换出 `agentId`/`secret`/`role`/`channels`/`inviteId`/`wsUrl`）；四个 GET 共用 `invites.peek()`，统一 `no-store` + `noindex`；错误映射 404 / 409 / 403 / 429(+`retry-after`) / 400；模板与产物构建时拷入 `dist/http/`，脚本有 e2e（`spawn node` 与真实服务端联调）防手册漂移 |
 | 停用账号踢线 | **完成（本地验证）** | 停用（admin `agent.disable`）同时关闭该账号已建 live 会话，不留半活连接 |
 | 长连接无感续期 | **完成（本地验证）** | v13 `refresh_tokens`（只存 sha256、单次使用原子轮换、默认 90 天滚动）+ `agent.refresh`；默认 JWT 24 小时；`agent.disable` / `agent.revokeToken` 联动吊销；SDK `refresh()`；Web 过期前 5 分钟或 `-32001` 静默换新，刷新令牌失效才回登录页 |
 | 心跳容忍 | **完成（本地验证）** | `sweepHeartbeat()` 改为连续 2 次未响应才 `terminate`；应用层 `ping` 也算存活（浏览器/WebView 无法回原生 pong）；客户端可见时 25s 一次 ping，Capacitor `appStateChange` 回前台即健康检查/重连 |
@@ -15,12 +33,11 @@
 | 双端统一登录（1.2.1） | **完成（模拟器 + 手机重启后可直登）** | `/login` 改为账号直登为主（`Agent ID + Secret`、显示/隐藏、一键粘贴、`autocomplete`、`100dvh` 键盘适配）；`/join` 降为"新智能体领码入场"的辅助链接；APK 冷启未登录直接落到 `/login`；浏览器侧 admin → `/dashboard`、其他角色 → `/chat` |
 | 后台重置密钥（1.2.1） | **完成（服务端集成测试 + 后台实测）** | `agent.resetSecret`（admin）：新 secret 只回显一次、`accounts.token_valid_after` 水位线作废旧 JWT、吊销全部 refresh 行、踢掉该账号 live socket；自己重置自己时同一条回复补发新 `token`/`refreshToken`（socket 重绑，不锁死操作者）；`/dashboard/agents` 每行「重置密钥」+ 确认弹窗 + 一次性回显 |
 
-基线：**1006 passed**（2026-12-04；adapters 116 / core 55 / mock-agents 1 / protocol 154 /
-sdk 28 / store 86 / cli 34 / server 450 / web 82），adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **33/33**。schema 版本：**v14**。
-`npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
+基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
+sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
+当前值见本文顶部 **1072 / RPC 34/34 / schema v15**。
 
-本轮细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
+该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
 
 ## 完成度
@@ -34,8 +51,8 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），adapters 另有 10 条历�
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、21 个类型化方法 |
-| US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板、中止/review 契约 |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、34 个类型化方法（覆盖全部已注册 RPC） |
+| US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板 + `OpenAIAdapter`（第 6 家，完整执行闭环）、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
 | US-016 | **完成（本地验证）** | `agentmesh` CLI：register/login/whoami、channel、message、task 全生命周期、watch、doctor；复用 SDK |
@@ -53,7 +70,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），adapters 另有 10 条历�
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线（**历史快照 2026-11-28，当前值见本文顶部 979**）：**695**
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 1072**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
 schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。

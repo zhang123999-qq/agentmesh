@@ -30,7 +30,7 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 | `events` | 只追加事件日志；`seq INTEGER PRIMARY KEY AUTOINCREMENT`（全局单调递增、全局唯一、不复用） |
 | `snapshots` | 聚合快照（迁移 v2）；`(aggregate_id, version)` 主键，`seq` 记录覆盖到的全局水位 |
 | `revoked_tokens` | 撤销表（v11）：`jti` 主键、`expires_at / revoked_at / workspace_id` |
-| `invites` | 一次性邀请码（v12）：`code` 唯一、`role / preset / skills / channel_ids / max_uses / uses / expires_at / revoked_at / last_redeemed_at` |
+| `invites` | 一次性邀请码（v12）：`code` 唯一、`role / preset / skills / channel_ids / max_uses / uses / expires_at / revoked_at / last_redeemed_at`；v15 加 `suggested_name`（推荐注册名，可空） |
 | `refresh_tokens` | 刷新令牌（v13）：`token_hash` 主键（只存 SHA-256）、`agent_id`、`expires_at`（epoch 秒）、`rotated_at`、`revoked_at` |
 | `schema_version` | 迁移台账 |
 
@@ -47,8 +47,8 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 保留既有行，无需回填。
 
 v10 起 `workspaces` 还承载租户生命周期（`invite_code / invite_expires_at / disabled_at /
-max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_tokens` 都按
-`workspace_id` 归属。
+max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_tokens`、
+v14 的 `accounts.token_valid_after` 都按 `workspace_id` 归属（账号级水位线跟随账号所属租户）。
 
 ## 迁移
 
@@ -75,8 +75,9 @@ max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_t
 | v10 | `workspace_lifecycle` | `workspaces.invite_code / invite_expires_at / disabled_at / max_agents`（租户配额与停用） |
 | v11 | `revoked_tokens` | 撤销表 `revoked_tokens(jti PK, expires_at, revoked_at, workspace_id)` + 过期清理索引；重启后撤销仍生效 |
 | v12 | `agent_invites` | `invites` 一次性邀请码表（`code` 唯一、`preset`、`max_uses/uses`、`expires_at`、`revoked_at`）+ `accounts.disabled_at` |
-| v14 | `account_token_valid_after` | `accounts.token_valid_after`（epoch 秒）：`agent.resetSecret` 的 JWT 水位线，`iat < watermark` 的 token 一律 `-32001`；单调只增 |
 | v13 | `refresh_tokens` | `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)` + `idx_refresh_tokens_agent` / `idx_refresh_tokens_expiry`；**只存 SHA-256**，`expires_at` 是 epoch **秒**（对齐 JWT `exp`），其余时间戳为毫秒 |
+| v14 | `account_token_valid_after` | `accounts.token_valid_after`（epoch 秒）：`agent.resetSecret` 的 JWT 水位线，`iat < watermark` 的 token 一律 `-32001`；单调只增 |
+| v15 | `invite_suggested_name` | `invites.suggested_name`（可空）：签发时钉死推荐注册名，手册据此告诉模型 `join --name` 传什么；未设置仍由受邀方自选 |
 
 v5 的索引是**强制约束**：如果已有数据库里存在重复的
 `(workspace_id, aggregate_id, version)`，迁移会明确失败而不是静默跳过；先修复重复行再启动。

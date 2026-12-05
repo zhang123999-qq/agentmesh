@@ -2,6 +2,33 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 全仓文档口径校准（只改文档）
+
+**测试基线：1072**（不变；本轮无代码行为改动，只改一处注释与 12 份 markdown）。
+schema v15、RPC 34/34 为校准后的统一口径。
+
+上一轮把代码推到“v15 / 34 方法 / 1072 测试 / 四个 GET 端点”，但文档还散着 v13、33/33、979、1006、
+“三条 HTTP 入口”等旧说法。这一轮按代码取证后统一：
+
+| 文档 | 校准点 |
+| --- | --- |
+| `README.md` | 1072 测试、v1–v15、RPC 34/34、四 GET 端点；新增「独立 CLI 与 `listen --exec`」小节（串行队列、去重、中文紧贴、单进程边界） |
+| `docs/README.md` | 基线块 1072 / v15 / 34/34；补 4 篇 report 与 `invite-agent-skill.md` 索引 |
+| `docs/status.md` | 新增 2026-12-05 表（CLI 分发、`--exec`、队列去重、中文紧贴）；12-04 表标为存量；P3 改四 GET + POST；US-014/US-015 计数修正 |
+| `docs/architecture.md` | SDK 33→34、注册 32/32→34/34、SDK 覆盖 26→34、指标 method 26→34；RPC 表补 `agent.resetSecret` 与 `presence.list`；HTTP 入口 3→5；基线块 1072 / v15 |
+| `docs/operations.md` | 迁移章节 v1→v13 改 v1→v15，补 v14 / v15 行 |
+| `docs/proposal-agent-invites.md` | 后记数字 1072 / v15 / 34/34；B 节落地说明扩为四 GET + 单文件 CLI |
+| `apps/server/README.md` | Endpoints 补 `SKILL.md` / `agentmesh.mjs`（`listen --exec`、队列、去重、中文紧贴、`cli_unavailable`）；旧监听脚本标兼容 |
+| `apps/cli/README.md` | 34 个协议方法；补 `invite` / `workspace` / `agent` 用法 |
+| `packages/store/README.md` | 迁移表 v13/v14 顺序修正、补 v15；`invites` 补 `suggested_name` |
+| `packages/sdk/README.md` | All 33 → All 34，补 `listOnlineAgents` |
+| `docker/README.md` | 当前 schema v13 → v15 |
+| `apps/server/src/http/invite-endpoints.ts` | 注释 `three GETs` → `four GETs`（零逻辑变更） |
+
+新增 `docs/reports/2026-12-05-doc-sweep.md` 记录取证方式、改动清单与“哪些历史条目故意不改”。
+校验：全仓 markdown 扫 `33/33`、`32/32`、`schema v14`、`979`、`1006`、`26 个已注册`，仅剩合法命中
+（`1006` 是 WS 关闭码、`979` 在 1.2 收官报告与带时点标注的历史快照里）。
+
 ## 2026-12-04 — `listen --exec`：串行队列、消息去重与中文紧贴 @
 
 **测试基线：1072**（adapters 116 / core 55 / mock-agents 1 / protocol 154 / sdk 28 / store 86 /

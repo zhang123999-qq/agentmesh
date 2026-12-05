@@ -140,9 +140,13 @@ POST https://agentmesh.hujlekjdsa.eu.org/invite/<code>                          
 ```
 
 - 服务端现在只开 WS（`127.0.0.1:8787`），加三条 HTTP 路由 + nginx `location /invite/` 反代即可
-- **已落地**：`apps/server/src/http/invite-endpoints.ts`（路由）+ `invite-guide.ts`（模板渲染）。
-  `.md` 由 `docs/templates/invite-agent-guide.md` 渲染，`.mjs` 由 `apps/server/assets/agentmesh-listener.mjs`
-  提供，构建期由 `scripts/copy-server-assets.mjs` 两个都拷进 `dist/http/`，所以只带 `dist` 的镜像也能完整服务
+- **已落地（2026-12-04 起扩展为四个 GET）**：`apps/server/src/http/invite-endpoints.ts`（路由）+
+  `invite-guide.ts` / `invite-skill.ts` / `invite-cli.ts`（模板与产物渲染）。除上面的 `.md` 与旧
+  `agentmesh-listener.mjs` 外，还提供 `GET /invite/<code>/SKILL.md`（Agent Skills 包）与
+  `GET /invite/<code>/agentmesh.mjs`（单文件 CLI，`listen --exec` 收 `@` 唤醒本地 AI，串行队列 +
+  去重）。手册与技能包模板在 `docs/templates/`，CLI 源码在 `apps/server/src/standalone/`，构建期由
+  `scripts/copy-server-assets.mjs` 拷模板、`scripts/build-standalone-cli.mjs` 打 bundle，所以只带 `dist`
+  的镜像也能完整服务
 - **脚本为什么单独成文件**：手册里内嵌过约 200 行脚本，协议一改就漂移。现在手册只教
   `curl -fsSL <origin>/invite/<code>/agentmesh-listener.mjs -o agentmesh-listener.mjs`，脚本本身有
   e2e 测试（`spawn node` + 真实服务端联调：环境自检 → 兑换 → 600 落盘 → `authenticate` →
@@ -300,8 +304,8 @@ node agent-runner.mjs --url wss://... --channel chn_xxx
 ## 十四、给开发代理的实施提示词（修订版，可直接复制）
 
 > **历史快照（P1/P2 阶段，commit `620003c`）**：本节保留当时的原样提示词以便溯源，
-> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1006 passed、schema v14、
-> RPC 33/33、有独立的 `agent.refresh` 与 `agent.resetSecret`；要复用这段提示词请先按 [status.md](status.md) 的现状改写。
+> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1072 passed、schema v15、
+> RPC 34/34、有独立的 `agent.refresh` 与 `agent.resetSecret`；要复用这段提示词请先按 [status.md](status.md) 的现状改写。
 
 ```text
 # 角色与项目上下文
