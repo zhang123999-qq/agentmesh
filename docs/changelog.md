@@ -13,7 +13,8 @@ HTML 的 `type=number` 从 `min` 起算步长，`(24 - 0.02) / 1` 不是整数�
 新增 `apps/web/test/invite-ttl.test.ts`，覆盖默认 24 小时、1/12/168/720 等整数小时、
 `0.02`/`0`/`721` 拒绝以及 1h/24h/7d 的秒换算。全量 **1227 passed / 10 skipped**
 （web 184），typecheck、lint、build 通过，`npm audit --omit=dev` 0 vulnerabilities；
-`apps/web/out/` 已由 `next build` 重新导出。
+`apps/web/out/` 已由 `next build` 重新导出。全仓覆盖率门槛未改，仍为 **8/9 包通过**：
+web 行 95.55% / functions 92.11% 过线，`@agentmesh/store` functions 90% 的旧缺口仍在。
 
 ## 2026-12-05 — 全仓文档对齐（RPC 42 / 1223 基线）
 

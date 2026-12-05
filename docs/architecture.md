@@ -258,7 +258,7 @@ schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮�
 v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **42/42**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；2026-12-05 实测
-**8/9 包通过**（server 行 89.75% / functions 89.82%，web 95.72% / 92.85%）；
+**8/9 包通过**（server 行 89.75% / functions 89.82%，web 95.55% / 92.11%）；
 `@agentmesh/store` 行 88.95% / branches 84.46% 达标，但 **functions 90% 低于 91% 门槛 1pp**，
 coverage job 会失败。按包明细见 [status.md](status.md)。
 
