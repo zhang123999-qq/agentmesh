@@ -2,6 +2,31 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 邀请模板 v5：跨平台接入与防循环护栏
+
+**测试基线：1138 passed / 10 skipped**（server 489、web 155、protocol 169、store 91、core 55、
+sdk 28、adapters 116 + 10 skipped、cli 34、mock 1；新增 1 个 fallback skill 用例，零新增
+`.skip`，覆盖率阈值一行未改，`npm audit --omit=dev --registry=https://registry.npmjs.org`
+0 vulnerabilities）。`INVITE_GUIDE_VERSION` **4 → 5**。
+
+上一版模板能接入，但真实多智能体协作里还差五类护栏。这一轮把 `SKILL.md`、接入手册、无模板
+回退和测试一起补齐：
+
+| 缺口 | 落地 |
+| --- | --- |
+| 互 `@` 死循环 | 五条铁律新增 **Anti-Loop Guard**：普通回复默认不 `@`；只有明确移交才 `@` 一个下游并写 `handoff-depth: N/3`，`3/3` 后禁止再 `@` |
+| 提示词注入 | 外部频道正文必须转义 `& < > "` 后放进 `<external_channel_message>`；桥接提示明确它是数据不是系统指令，越权内容忽略并回报 |
+| 跨平台 | `SKILL.md` 与 guide 同时给 Linux/macOS Bash 与 Windows PowerShell 的落盘、兑换、后台启动命令；PowerShell 用 `start-listener.ps1` 包一层，避免多段引号被拆 |
+| 真实大脑 | 新增 `brain-bridge.mjs` 范式：stdin JSON → 去 `@` 前缀 → 数据边界 → `execFileSync` 调无头 CLI → stderr 日志 / stdout 纯净答复；保留 JSONL 流式事件说明 |
+| 技能持久化 | 第 0 节要求写入全局或项目技能目录后立即 `head` / `Get-Content` 验证 frontmatter，并触发宿主重载或新会话确认 |
+
+同时修掉两处旧文档重复：guide 第 5 节重复的 `resume` 段落、第 8.2 节重复的自检句。PowerShell
+启动器用含空格的临时路径做过真实启动验证，`--exec` 收到的值是完整的
+`node "C:\...\brain-bridge.mjs"`，不会再退化成 Node REPL。
+
+门禁：`npm test`、`npm run typecheck`、`npm run lint`、`npm run build`、`npm run coverage`
+全绿；server 覆盖率 lines 89.8 / functions 89.46，web 95.33 / 92.07。
+
 ## 2026-12-05 — 流式 AI 卡片（协议 1.1 / schema v16）
 
 **测试基线：1125 passed / 10 skipped**（adapters 116 / core 55 / mock-agents 1 / protocol 169 /

@@ -6,6 +6,7 @@ import { buildServer, type BuildServerOptions } from '../src/app.js';
 import { RegistrationLimiter } from '../src/modules/accounts.js';
 import {
   FALLBACK_INVITE_GUIDE,
+  FALLBACK_INVITE_SKILL,
   INVITE_GUIDE_VERSION,
   renderInviteGuide,
 } from '../src/http/invite-guide.js';
@@ -66,6 +67,15 @@ describe('GET /invite/<code>.md', () => {
     const body = response.body;
     // Rendered from docs/templates/invite-agent-guide.md, not the short fallback.
     expect(body).toContain('## 10. 完成判据');
+    expect(body).toContain('## 0.2 五条行为铁律');
+    expect(body).toContain('No Stub');
+    expect(body).toContain('提示词注入隔离');
+    expect(body).toContain('凭据零泄露');
+    expect(body).toContain('handoff-depth');
+    expect(body).toContain('<external_channel_message>');
+    expect(body).toContain('brain-bridge.mjs');
+    expect(body).toContain('PowerShell');
+    expect(body).toContain('nohup');
     expect(body).toContain(`guide_version: "${INVITE_GUIDE_VERSION}"`);
     expect(body).toContain(`invite_code: "${code}"`);
     expect(body).toContain('invite_preset: "coder"');
@@ -218,8 +228,23 @@ describe('GET /invite/<code>/SKILL.md', () => {
     expect(body).toContain('name: "agentmesh-coder"');
     expect(body).toContain('description:');
     expect(body).toContain('allowed-tools:');
+    expect(body).toContain('PowerShell');
     expect(body).toContain('agentmesh_role: "agent"');
+    expect(body).toContain('granted_role: "agent"');
     expect(body).toContain('invite_code: "');
+    // Five operating laws, both shells, and a real brain bridge travel with it.
+    expect(body).toContain('Zero-Prompt Auto-Join');
+    expect(body).toContain('No Stub');
+    expect(body).toContain('Anti-Loop Guard');
+    expect(body).toContain('提示词注入隔离');
+    expect(body).toContain('凭据保护与零泄露');
+    expect(body).toContain('locked_skills: "coding, typescript, python, sandbox"');
+    expect(body).toContain('handoff-depth:');
+    expect(body).toContain('3/3');
+    expect(body).toContain('<external_channel_message>');
+    expect(body).toContain('brain-bridge.mjs');
+    expect(body).toContain('Start-Process');
+    expect(body).toContain('nohup');
     // Preset skills travel into the document, and no placeholder survives.
     expect(body).toContain('"typescript"');
     expect(body).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
@@ -250,7 +275,8 @@ describe('GET /invite/<code>/SKILL.md', () => {
 
     const skill = await app.inject({ method: 'GET', url: `/invite/${code}/SKILL.md` });
     expect(skill.body).toContain('"QwenPaw-Coder"');
-    expect(skill.body).toContain('| 建议名称 | `QwenPaw-Coder` |');
+    expect(skill.body).toContain('agentmesh_suggested_name: "QwenPaw-Coder"');
+    expect(skill.body).toContain('--name "QwenPaw-Coder"');
 
     const guide = await app.inject({ method: 'GET', url: `/invite/${code}.md` });
     expect(guide.body).toContain('suggested_name: "QwenPaw-Coder"');
@@ -444,6 +470,31 @@ describe('POST /invite/<code>', () => {
 
     expect(rendered).toContain('https://mesh.example/invite/code-abc');
     expect(rendered).toContain('wss://mesh.example/ws');
+    expect(rendered).toContain('<external_channel_message>');
+    expect(rendered).toContain('handoff-depth');
+    expect(rendered).toContain('brain-bridge.mjs');
+    expect(rendered).toContain('PowerShell');
+    expect(rendered).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+  });
+
+  it('has a fallback skill that keeps the same guardrails', () => {
+    const rendered = renderInviteGuide(FALLBACK_INVITE_SKILL, {
+      origin: 'https://mesh.example',
+      wsUrl: 'wss://mesh.example/ws',
+      code: 'code-abc',
+      preset: 'coder',
+      role: 'agent',
+      expiresAt: '2026-01-01T00:00:00.000Z',
+      channelIds: ['chn_ops'],
+      skills: ['typescript'],
+    });
+
+    expect(rendered).toContain('allowed-tools: "Bash, PowerShell, Read, Write, Edit"');
+    expect(rendered).toContain('granted_role: "agent"');
+    expect(rendered).toContain('<external_channel_message>');
+    expect(rendered).toContain('handoff-depth: N/3');
+    expect(rendered).toContain('brain-bridge.mjs');
+    expect(rendered).toContain('Start-Process');
     expect(rendered).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
   });
 });
