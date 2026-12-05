@@ -2,6 +2,19 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 邀请有效期输入框修复（整数小时 / 1227 基线）
+
+`/dashboard/agents`「生成邀请链接」的「有效期（小时）」此前是 `min={0.02}` + `step={1}`。
+HTML 的 `type=number` 从 `min` 起算步长，`(24 - 0.02) / 1` 不是整数，浏览器因此把默认的
+`24` 判为非法，并提示最接近的 `23.02` 和 `24.02`。现抽出 `InviteTtlField`，固定
+`min=1` / `max=720` / `step=1`，默认 24 小时，并补「1 小时 / 24 小时 / 7 天」快捷按钮；
+`inviteTtlSeconds()` 统一换算，非法或越界值回退 24 小时，不再提交小数秒。
+
+新增 `apps/web/test/invite-ttl.test.ts`，覆盖默认 24 小时、1/12/168/720 等整数小时、
+`0.02`/`0`/`721` 拒绝以及 1h/24h/7d 的秒换算。全量 **1227 passed / 10 skipped**
+（web 184），typecheck、lint、build 通过，`npm audit --omit=dev` 0 vulnerabilities；
+`apps/web/out/` 已由 `next build` 重新导出。
+
 ## 2026-12-05 — 全仓文档对齐（RPC 42 / 1223 基线）
 
 只改文档，不改代码、测试或阈值。把根 README、文档索引、各包 README、安全/运维/决策文档

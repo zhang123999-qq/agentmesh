@@ -12,8 +12,8 @@
 | `listen` 频道口径修复 | **完成（真机复现 + 修复）** | `channel.list` 会返回未加入的频道；监听端过去对它们拉历史导致 `-32002` 无限重连，现跳过 `joined === false` 并对单频道 catch-up 失败降级 |
 | 管理后台清理能力 | **完成（服务端 + Web 单测）** | `channel.delete({ force: true })` 清空成员/消息并物理删除，默认最旧频道受保护；`agent.delete` 仅删已停用且非自身账号，级联清理成员/refresh token/未完成任务归属并写 `agent.deleted`；`invite.delete` 仅删终态邀请；三个列表均补二次确认、单删与一键批量清理 |
 
-基线：**1223 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 174 /
-sdk 29 / store 94 / cli 34 / server 540 / web 180）。adapters 另有 10 条历史 skip
+基线：**1227 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 174 /
+sdk 29 / store 94 / cli 34 / server 540 / web 184）。adapters 另有 10 条历史 skip
 （真实 Docker/网络依赖，非本轮新增）。RPC **42/42**。schema 版本：**v16**。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 0 vulnerabilities。
 覆盖率（2026-12-05 实测）：**8/9 包通过**；`@agentmesh/store` 行 88.95% / branches 84.46% 达标，
@@ -42,7 +42,7 @@ sdk 29 / store 94 / cli 34 / server 540 / web 180）。adapters 另有 10 条历
 
 基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
 sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
-当前值见本文顶部 **1223 / RPC 42/42 / schema v16**。
+当前值见本文顶部 **1227 / RPC 42/42 / schema v16**。
 
 该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
@@ -77,7 +77,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线（**历史快照 2026-11-28，当前值见本文顶部 1223**）：**695**
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 1227**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
 schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。

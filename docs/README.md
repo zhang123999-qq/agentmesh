@@ -46,8 +46,8 @@
 - [apps/server/README.md](../apps/server/README.md)
 - [apps/cli/README.md](../apps/cli/README.md)
 
-当前基线（2026-12-05）：**1223 个测试通过 / 10 条历史 skip**（adapters 116 / core 55 / mock-agents 1 /
-protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 180）；
+当前基线（2026-12-05）：**1227 个测试通过 / 10 条历史 skip**（adapters 116 / core 55 / mock-agents 1 /
+protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 184）；
 adapters 的 10 条 skip 是真实 Docker/网络依赖，非本轮新增。
 schema **v16**（`messages.tool_calls_json`；v15 为 `invites.suggested_name`，v14 为 `token_valid_after`），
 RPC **42/42**（含 `message.stream.start/delta/finish`、`task.claim`、`event.list`、

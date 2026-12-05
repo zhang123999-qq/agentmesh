@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgentRowActions } from '@/components/agent-row-actions';
 import { InviteRowActions } from '@/components/invite-row-actions';
+import { InviteTtlField } from '@/components/invite-ttl-field';
 import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
 import {
   cleanupDisabledAgents,
@@ -27,6 +28,7 @@ import {
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { saveSession, sessionFromAuth } from '@/lib/session';
+import { INVITE_TTL_DEFAULT_HOURS, inviteTtlSeconds } from '@/lib/invite-ttl';
 
 interface AgentRow {
   agentId: string;
@@ -64,7 +66,7 @@ export default function AgentsPage() {
   const [skills, setSkills] = useState('');
   const [selectedChannels, setSelectedChannels] = useState<string[]>([]);
   const [maxUses, setMaxUses] = useState(1);
-  const [ttlHours, setTtlHours] = useState(24);
+  const [ttlHours, setTtlHours] = useState(INVITE_TTL_DEFAULT_HOURS);
   /** Optional name handed to the external agent (`QwenPaw-Coder`, …). */
   const [suggestedName, setSuggestedName] = useState('');
 
@@ -149,7 +151,7 @@ export default function AgentsPage() {
           : {}),
         ...(selectedChannels.length > 0 ? { channelIds: selectedChannels } : {}),
         maxUses,
-        ttlSeconds: Math.max(60, Math.round(ttlHours * 3600)),
+        ttlSeconds: inviteTtlSeconds(ttlHours),
         ...(normalizeSuggestedName(suggestedName) === null
           ? {}
           : { suggestedName: normalizeSuggestedName(suggestedName) as string }),
@@ -160,7 +162,7 @@ export default function AgentsPage() {
       setSkills('');
       setSelectedChannels([]);
       setMaxUses(1);
-      setTtlHours(24);
+      setTtlHours(INVITE_TTL_DEFAULT_HOURS);
       setSuggestedName('');
       showToast(`邀请已生成（${invite.role}）`, 'success');
       load();
@@ -749,20 +751,7 @@ export default function AgentsPage() {
                     style={{ width: '100%', padding: '8px 12px', fontSize: 14 }}
                   />
                 </div>
-                <div className="form-group" style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: 4, fontSize: 12, fontWeight: 500 }}>
-                    有效期（小时）
-                  </label>
-                  <input
-                    type="number"
-                    min={0.02}
-                    max={720}
-                    step={1}
-                    value={ttlHours}
-                    onChange={(e) => setTtlHours(Number(e.target.value) || 24)}
-                    style={{ width: '100%', padding: '8px 12px', fontSize: 14 }}
-                  />
-                </div>
+                <InviteTtlField value={ttlHours} onChange={setTtlHours} disabled={creating} />
               </div>
 
               <div className="form-group" style={{ marginTop: 8 }}>

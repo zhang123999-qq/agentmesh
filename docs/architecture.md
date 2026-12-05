@@ -251,8 +251,8 @@ npm run build && npm test
 | US-024 | **完成（本地验证）** | presence 按 workspace 分片：`#connections` 分片、online/offline 广播按 workspace 过滤；Web events 流天然只收本租户 |
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 
-测试基线：**1223**（2026-12-05）
-（adapters 116 / core 55 / mock-agents 1 / protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 180；
+测试基线：**1227**（2026-12-05）
+（adapters 116 / core 55 / mock-agents 1 / protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 184；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
 schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮换水位线 `token_valid_after`、
 v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **42/42**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
@@ -518,4 +518,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-12-05，对应测试基线 1223、schema v16、RPC 42/42（另含 `/invite/*` 六个 HTTP 自助入口，其中五个 GET）*
+*文档版本：2026-12-05，对应测试基线 1227、schema v16、RPC 42/42（另含 `/invite/*` 六个 HTTP 自助入口，其中五个 GET）*
