@@ -23,6 +23,7 @@
 | [reports/2026-12-04-listen-exec-hook.md](reports/2026-12-04-listen-exec-hook.md) | `listen --exec` 自动闭环：环境变量 + stdin 契约、自动回发、超时与截断 |
 | [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md) | 串行队列 + 幂等去重 + 中文紧贴 `@`：14 单测、双消息 E2E、门禁 |
 | [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md) | 全仓文档对齐：基线/schema/RPC 计数校准清单与校验方法 |
+| [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md) | 流式 AI 卡片：协议 1.1 / v16、瞬时帧通道、CLI JSONL 桥、真浏览器验收与门禁 |
 
 操作手册与模板：
 
@@ -44,10 +45,11 @@
 - [apps/server/README.md](../apps/server/README.md)
 - [apps/cli/README.md](../apps/cli/README.md)
 
-当前基线（2026-12-05）：**1072 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
-protocol 154 / sdk 28 / store 86 / cli 34 / server 476 / web 122）；
+当前基线（2026-12-05）：**1125 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
+protocol 169 / sdk 28 / store 91 / cli 34 / server 488 / web 143）；
 adapters 有 10 条历史 `skip`（真实 Docker/网络依赖，非本轮新增）。
-schema **v15**（`invites.suggested_name`；v14 为 `token_valid_after`），RPC **34/34**（含 `invite.*` 4 个、
+schema **v16**（`messages.tool_calls_json`；v15 为 `invites.suggested_name`，v14 为 `token_valid_after`），
+RPC **37/37**（新增 `message.stream.start/delta/finish`；含 `invite.*` 4 个、
 `agent.disable` / `agent.refresh` / `agent.resetSecret`、`presence.list`）。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
 

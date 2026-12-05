@@ -36,6 +36,17 @@ export const METHODS = {
   message: {
     send: 'message.send',
     history: 'message.history',
+    /**
+     * Streaming assistant replies (Feishu-style live card).
+     *
+     * `start` reserves an in-memory bubble, `delta` grows it (memory only, no
+     * SQLite write), `finish` persists exactly one message row and broadcasts
+     * the durable result. The matching `message.stream.*` notifications are
+     * transient frames — see `STREAM_EVENT_TYPES` in `streams.ts`.
+     */
+    streamStart: 'message.stream.start',
+    streamDelta: 'message.stream.delta',
+    streamFinish: 'message.stream.finish',
   },
   presence: {
     list: 'presence.list',
@@ -84,6 +95,9 @@ export const METHOD_NAMES = [
   METHODS.channel.list,
   METHODS.message.send,
   METHODS.message.history,
+  METHODS.message.streamStart,
+  METHODS.message.streamDelta,
+  METHODS.message.streamFinish,
   METHODS.presence.list,
   METHODS.task.publish,
   METHODS.task.list,

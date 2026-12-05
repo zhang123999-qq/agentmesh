@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
+import { AssistantMessageBody, StreamingCard, hasToolCalls } from '@/components/assistant-message';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
@@ -145,6 +146,7 @@ export default function ChatPage() {
   // rotation and used to filter the whole replay away).
   const {
     messages,
+    streams,
     loading,
     loadingOlder,
     hasMoreBefore,
@@ -164,9 +166,8 @@ export default function ChatPage() {
     window.localStorage.setItem(LAST_CHANNEL_KEY, activeId);
   }, [activeId]);
 
-  // Keep the last message in view — but never yank the reader down while they
-  // are scrolling back through older pages. Prepending a page restores the
-  // previous distance from the bottom instead.
+  // Keep the last message *and* the live stream in view — but never yank the
+  // reader down while they are scrolling back through older pages.
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
@@ -177,7 +178,7 @@ export default function ChatPage() {
       return;
     }
     if (stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, streams]);
 
   const onListScroll = () => {
     const el = listRef.current;
@@ -306,31 +307,46 @@ export default function ChatPage() {
             </button>
           </div>
         )}
-        {loading && messages.length === 0 ? (
+        {loading && messages.length === 0 && streams.length === 0 ? (
           <p style={{ color: 'var(--fg-muted)', textAlign: 'center', padding: 24 }}>加载中…</p>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && streams.length === 0 ? (
           <p style={{ color: 'var(--fg-muted)', textAlign: 'center', padding: 24 }}>
             {activeChannel ? '这个频道还没有消息，说句话试试' : '先选一个频道'}
           </p>
         ) : (
-          messages.map((message) => {
-            const mine = message.senderId === agentId;
-            const body = message.body ?? message.content ?? '';
-            return (
-              <div key={`${message.seq ?? message.messageId}`} className={`chat-row ${mine ? 'chat-row-mine' : ''}`}>
-                {!mine && <span className="chat-sender">{nameOf(message.senderId)}</span>}
-                <div className={`chat-bubble ${mine ? 'chat-bubble-mine' : ''}`}>
-                  <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{body}</span>
-                  <time className="chat-time">
-                    {new Date(message.createdAt).toLocaleTimeString('zh-CN', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </time>
+          <>
+            {messages.map((message) => {
+              const mine = message.senderId === agentId;
+              const body = message.body ?? message.content ?? '';
+              return (
+                <div key={`${message.seq ?? message.messageId}`} className={`chat-row ${mine ? 'chat-row-mine' : ''}`}>
+                  {!mine && <span className="chat-sender">{nameOf(message.senderId)}</span>}
+                  <div className={`chat-bubble ${mine ? 'chat-bubble-mine' : ''}`}>
+                    {!mine && hasToolCalls(message) ? (
+                      <AssistantMessageBody message={message} variant="compact" />
+                    ) : (
+                      <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{body}</span>
+                    )}
+                    <time className="chat-time">
+                      {new Date(message.createdAt).toLocaleTimeString('zh-CN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </time>
+                  </div>
+                </div>
+              );
+            })}
+            {/* Live assistant replies: bubble first, tokens second. */}
+            {streams.map((stream) => (
+              <div key={stream.streamId} className="chat-row">
+                <span className="chat-sender">{stream.agentName}</span>
+                <div className="chat-bubble">
+                  <StreamingCard stream={stream} variant="compact" />
                 </div>
               </div>
-            );
-          })
+            ))}
+          </>
         )}
       </div>
 

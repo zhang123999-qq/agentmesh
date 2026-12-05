@@ -208,6 +208,17 @@ export interface WsGatewayOptions {
   readonly livePush?: boolean;
   /** Injectable clock (epoch ms) for deterministic rate-limit tests. */
   readonly clock?: () => number;
+  /**
+   * Called once when a socket closes, *after* it left the registry and
+   * *before* nothing else depends on it. Streaming uses this to abort replies
+   * whose producer vanished (no `finish` will ever arrive), so the client
+   * bubble never spins forever.
+   */
+  readonly onSessionClosed?: (info: {
+    readonly sessionId: string;
+    readonly agentId?: string;
+    readonly workspaceId: string;
+  }) => void;
 }
 
 const DEFAULT_CONNECTION_LIMIT: BucketLimits = Object.freeze({
@@ -256,10 +267,12 @@ export class WsGateway {
   #heartbeatTimer?: NodeJS.Timeout;
   #closed = false;
   readonly #workspaceDisabled?: (workspaceId: string) => boolean;
+  readonly #onSessionClosed?: WsGatewayOptions['onSessionClosed'];
 
   constructor(options: WsGatewayOptions) {
     this.epoch = options.epoch ?? randomUUID();
     this.#workspaceDisabled = options.workspaceDisabled;
+    this.#onSessionClosed = options.onSessionClosed;
     this.#dispatcher = options.dispatcher;
     this.#tokens = options.tokens;
     this.#events = options.events;
@@ -597,6 +610,21 @@ export class WsGateway {
     if (agentId !== undefined) {
       this.#detachAgent(session, agentId, session.workspaceId);
       this.#maybeBroadcastOffline(agentId, session.workspaceId);
+    }
+    // Streaming cleanup runs last: by now the socket is out of the registry, so
+    // an abort cannot try to write to the connection that just died.
+    try {
+      this.#onSessionClosed?.({
+        sessionId: session.id,
+        ...(agentId === undefined ? {} : { agentId }),
+        workspaceId: session.workspaceId,
+      });
+    } catch (err) {
+      this.#logger.error({
+        sessionId: session.id,
+        err: String(err),
+        msg: 'ws.session.closed.hook.failed',
+      });
     }
     this.#logger.info({
       sessionId: session.id,
@@ -1149,6 +1177,35 @@ export class WsGateway {
     for (const session of this.#sessions) {
       if (!session.authenticated) continue;
       if (session.send(frame)) delivered += 1;
+    }
+    return delivered;
+  }
+
+  /**
+   * Channel-scoped fan-out for **transient** frames (`message.stream.*`).
+   *
+   * Unlike {@link publishEventToAgents} there is no event row behind the frame,
+   * so there is no `seq` to dedupe on and none is recorded: a reconnecting
+   * client gets the durable result from `message.history` instead. Workspace
+   * matching and offline members are handled exactly like the event path —
+   * members without a live socket are simply skipped.
+   *
+   * @returns the number of sockets the frame was written to.
+   */
+  publishTransientToAgents(
+    frame: unknown,
+    agentIds: Iterable<string>,
+    workspaceId: string = this.#workspaceId,
+  ): number {
+    let delivered = 0;
+    for (const agentId of agentIds) {
+      const sockets = this.#connections.get(workspaceId)?.get(agentId);
+      if (sockets === undefined) continue;
+      for (const session of sockets) {
+        if (!session.authenticated) continue;
+        if (session.workspaceId !== workspaceId) continue;
+        if (session.send(frame)) delivered += 1;
+      }
     }
     return delivered;
   }

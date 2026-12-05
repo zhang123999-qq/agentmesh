@@ -8,14 +8,17 @@
 | `listen --exec` 自动闭环 | **完成（本地 + 子进程 e2e）** | 收到 `@` 把消息经环境变量 + stdin 一行 JSON 交给外部命令，退出码 0 且 stdout 非空时自动回发；`--exec-timeout` 默认 300s、stdout/stderr 各 1 MiB、回发超 4000 字符截断 |
 | 串行队列 + 幂等去重 | **完成（单测 + 双消息 e2e）** | 进程级 FIFO 队列默认并发 1、`--concurrency <n>` 放宽；最近 500 条 `messageId`/`channelId:seq` 去重；队列跨重连存活，任务失败不阻塞后续 |
 | 中文紧贴 `@` | **完成（单测 + e2e）** | 名称后不紧跟 `[A-Za-z0-9_-]` 即算提及：`@QwenPaw-Coder看一下` 命中，`@QwenPaw-CoderExtra` / `-2` / 邮箱不误伤 |
+| 流式 AI 卡片（协议 1.1 / v16） | **完成（集成测试 + CLI e2e + 真浏览器验收）** | `message.stream.start/delta/finish` 三帧瞬时通道（无 seq/不写 events/不参与 resume）；服务端内存 32 KiB 正文 / 50 步 / IO 2048 上限、单账号 5 流、300s 空闲或断线自动 `aborted` 落盘；`messages.tool_calls_json` 让刷新后仍还原工具步骤；CLI `--exec` 逐行 JSONL（60ms 合并）与纯文本双模；Web/Android 共用可折叠时间线、流式 Markdown、`<80px` 智能滚底、localStorage 配额淘汰 |
+| `listen` 频道口径修复 | **完成（真机复现 + 修复）** | `channel.list` 会返回未加入的频道；监听端过去对它们拉历史导致 `-32002` 无限重连，现跳过 `joined === false` 并对单频道 catch-up 失败降级 |
 
-基线：**1072 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 154 /
-sdk 28 / store 86 / cli 34 / server 476 / web 122）。adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **34/34**。schema 版本：**v15**。
+基线：**1125 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 169 /
+sdk 28 / store 91 / cli 34 / server 488 / web 143）。adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **37/37**。schema 版本：**v16**。
 `npm audit --omit=dev --audit-level=high` 0 vulnerabilities。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
-[reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md)；
+[reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md)；
+`listen --exec` 串行队列见 [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md)；
 文档口径校准清单见 [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md)。
 
 ### 2026-12-04 存量（仍有效）
@@ -35,7 +38,7 @@ sdk 28 / store 86 / cli 34 / server 476 / web 122）。adapters 另有 10 条历
 
 基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
 sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
-当前值见本文顶部 **1072 / RPC 34/34 / schema v15**。
+当前值见本文顶部 **1125 / RPC 37/37 / schema v16**。
 
 该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
@@ -51,7 +54,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、34 个类型化方法（覆盖全部已注册 RPC） |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、37 个类型化方法（覆盖全部已注册 RPC） |
 | US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板 + `OpenAIAdapter`（第 6 家，完整执行闭环）、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
@@ -70,7 +73,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 | US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 
-测试基线（**历史快照 2026-11-28，当前值见本文顶部 1072**）：**695**
+测试基线（**历史快照 2026-11-28，当前值见本文顶部 1125**）：**695**
 （core 55 / protocol **134** / store **78** / sdk **26** / adapters 7 / mock-agents 1 / server **348** / cli **27** / **web 19**）。
 schema 版本（2026-11-28 时点）：**v11**。RPC（时点）**26/26**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
@@ -332,4 +335,3 @@ US-018 的关键语义：
   `6c312596d32c085108cb08d13588108db21d459792a1f6c9e512060e34701dfb`
 
 （hash 为 US-013 后的基线。）
-

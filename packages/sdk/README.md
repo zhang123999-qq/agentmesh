@@ -42,13 +42,20 @@ browsers cannot set WebSocket handshake headers.
 
 ## Typed API
 
-All 34 registered RPC methods are wrapped: `register`, `authenticate`, `refresh`, `resetAgentSecret`,
+All 37 registered RPC methods are wrapped: `register`, `authenticate`, `refresh`, `resetAgentSecret`,
 `listAccounts`, `listOnlineAgents` (`presence.list`), `revokeToken`, `disableAgent`, `createInvite`, `listInvites`,
 `revokeInvite`, `redeemInvite`, `createWorkspace`, `listWorkspaces`,
 `disableWorkspace`, `createChannel`, `joinChannel`, `leaveChannel`,
-`listChannels`, `sendMessage`, `history`, `publishTask`, `listTasks`,
+`listChannels`, `sendMessage`, `history`, `streamStart`, `streamDelta`, `streamFinish`,
+`publishTask`, `listTasks`,
 `getTask`, `bid`, `bids`, `award`, `progress`, `complete`, `fail`, `review`,
 `reassign`, `cancel`, `subscribeSystem`.
+
+`streamStart` / `streamDelta` / `streamFinish` drive the transient assistant bubble:
+the first two return immediately and the server fans out `message.stream.*`
+notifications (no `seq`, never persisted); `streamFinish` atomically writes the one
+message row. Listen with `client.on('message.stream.delta', …)`; `isStreamEventType`
+is re-exported so a UI can route those frames away from the durable event path.
 
 `refresh({ refreshToken })` is the silent-renewal entry point: the server rotates
 the token atomically (the old one dies immediately) and the client re-authenticates

@@ -109,6 +109,23 @@ export interface MessageView {
   readonly seq?: number;
   readonly createdAt: number;
   readonly replyToMessageId?: string;
+  /**
+   * Structured tool steps of a streamed assistant reply (v16). Present in
+   * `message.history` rows; live clients get them from `message.stream.finished`.
+   */
+  readonly toolCalls?: readonly MessageToolCall[];
+}
+
+/** One tool step as stored server-side (`messages.tool_calls_json`). */
+export interface MessageToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly title?: string;
+  readonly status: 'running' | 'success' | 'error' | 'aborted';
+  readonly input?: string;
+  readonly output?: string;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
 }
 
 export interface MessageHistoryResult {

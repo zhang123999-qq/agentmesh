@@ -2,6 +2,41 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 流式 AI 卡片（协议 1.1 / schema v16）
+
+**测试基线：1125 passed / 10 skipped**（adapters 116 / core 55 / mock-agents 1 / protocol 169 /
+sdk 28 / store 91 / cli 34 / server 488 / web 143；protocol +15、store +5、server +12、web +21，
+零新增 `.skip`，四项覆盖率阈值一行未改，`npm audit --omit=dev` 0 vulnerabilities）。
+schema 升到 **v16**，RPC **34 → 37**，`PROTOCOL_VERSION` **1.0.0 → 1.1.0**。
+
+目标是把“@ 智能体后只看到转圈，结束后整段蹦出”变成飞书式体验：正文逐字出现、工具步骤逐条跳出、
+完成后折叠成一行、刷新后仍能看到每一步。核心取舍是**瞬时帧与事件日志彻底分家**：
+
+| 层 | 改动 |
+| --- | --- |
+| protocol | 新增 `streams.ts`：`STREAM_EVENT_TYPES`、三类 payload schema、`toolCallParamSchema`、`utf8ByteLength/truncateUtf8/normalizeToolCallIo`；硬上限常量（正文 32 KiB、50 步、IO 2048、单账号 5 流、空闲 300s）；`METHOD_NAMES` 37 个 |
+| store v16 | `messages.tool_calls_json TEXT`（`hasColumn` 幂等）；`MessagesDao` 增 `StoredToolCall` / `Message.toolCalls` / 防御式 `parseToolCalls`，坏 JSON、非数组、缺字段的条目一律降级，历史页不崩 |
+| server | `modules/streams.ts` 的 `ActiveStream` 内存权威态：`delta` 纯内存、不写库、按 `toolCall.id` 合并；`finish` 未传内容时回退内存；断线 `abortBySession` 与 `sweepIdle` 自动 `aborted` 落盘；空产出不落库但仍合成 finished；`channels.appendAssistantMessage` 与 `send` 共用事务化 `#persistMessage` |
+| ws | 新增 `publishTransientToAgents` 与无 `seq` 的 `streamNotification` 包封；三个 `message.stream.*` **不进** `NOTIFICATION_EVENT_TYPES`，不占 resume 水位、不写 events |
+| CLI | 新增 `standalone/stream-bridge.ts`：readline 逐行、`tool_start/tool_end/tool_use/tool_result/content_block_delta/text` 兼容、60ms `TextCoalescer`、单步 IO 2000 字符、`AssistantStream` 串行链保证 finish 不超车；纯文本行保持零改造 |
+| web | `lib/streaming.ts` 纯函数归并、`channel-history-store` 增量订阅 + 50ms 刷新、`ToolCallTimeline`（流式展开 / 完成折叠 / 250ms 计时）、`MarkdownLite`（未闭合围栏 + 呼吸光标）、`<80px` 智能滚底、localStorage 配额淘汰 |
+
+修复两个真实缺陷（均由真实验证暴露，不是纸面推演）：
+
+1. CLI `listen` 对 `channel.list` 返回的**未加入频道**也拉 `message.history`，收到 `-32002` 后整轮重连、
+   无限循环；现跳过 `joined === false`，单频道 catch-up 失败只降级不拆连接。
+2. `tool_end` 行通常不带 `name`，桥的 `'tool'` 兜底会把已注册步骤改名；服务端合并改为
+   `name: previous?.name ?? raw.name`（id 即身份），CLI 同步保留旧名。
+
+真实验收（本机 Windows + Chromium 1243，证据 `data/stream-e2e/browser-trace.json` + 5 张截图）：
+发送 `@` 后 45 次采样看到 3 个步骤从 `running` 变 `success/error`、正文只增不减；完成后卡片折叠为
+`3 项工具调用 · 1 项失败 · 耗时 3.2s`，F5 后重新展开仍是 `git status / npm test / npm run lint`；
+无浏览器参与时的 `message.send → message.stream.started` 延迟 **237ms**（< 500ms）。
+全量门禁：`npm test`、`typecheck`、`lint`、`coverage`（server 89.8/81.38/89.46、web 95.11/82.52/91.21）、
+`npm run build`（CLI bundle 45706 B / 7 modules）、`audit` 全绿。
+
+详细取证与命令见 [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md)。
+
 ## 2026-12-05 — 全仓文档口径校准（只改文档）
 
 **测试基线：1072**（不变；本轮无代码行为改动，只改一处注释与 12 份 markdown）。

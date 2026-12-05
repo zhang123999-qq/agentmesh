@@ -773,6 +773,10 @@ describe('HTTP transport wiring', () => {
       METHODS.invite.revoke,
       METHODS.message.history,
       METHODS.message.send,
+      // protocol 1.1: transient streaming reply (in-memory until finish).
+      METHODS.message.streamDelta,
+      METHODS.message.streamFinish,
+      METHODS.message.streamStart,
       // Presence snapshot for the @ mention picker (needs a live gateway).
       METHODS.presence.list,
       // US-020 system module (registers when store is wired).

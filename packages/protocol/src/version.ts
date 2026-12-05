@@ -15,7 +15,13 @@ import { z } from 'zod';
  * (-32006) instead of being served with half-understood frames.
  */
 
-export const PROTOCOL_VERSION = '1.0.0' as const;
+/**
+ * 1.1.0 — additive: `message.stream.start|delta|finish` plus the transient
+ * `message.stream.*` notification frames. A 1.0 client keeps working (it simply
+ * never calls them and ignores frames it does not know); a 1.1 client talking to
+ * a 1.0 server gets `-32601 Method not found` and falls back to `message.send`.
+ */
+export const PROTOCOL_VERSION = '1.1.0' as const;
 
 /** Oldest protocol version this build can still talk to. */
 export const MIN_SUPPORTED_PROTOCOL_VERSION = '1.0.0' as const;

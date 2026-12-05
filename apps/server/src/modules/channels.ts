@@ -65,13 +65,20 @@ import { randomUUID } from 'node:crypto';
 
 import { aggregateIdOf } from '@agentmesh/core';
 import type { CoreEvent, EventStore } from '@agentmesh/core';
-import { JsonRpcErrorCode, METHODS, ProtocolError } from '@agentmesh/protocol';
+import {
+  JsonRpcErrorCode,
+  METHODS,
+  MAX_STREAM_TEXT_BYTES,
+  ProtocolError,
+  utf8ByteLength,
+} from '@agentmesh/protocol';
 import type {
   AgentMeshDatabase,
   ChannelMembersDao,
   ChannelsDao,
   MessagesDao,
   StoredEvent,
+  StoredToolCall,
 } from '@agentmesh/store';
 import { withTransaction } from '@agentmesh/store';
 
@@ -170,6 +177,10 @@ export interface MessageView {
   /** Global `events.seq` of the `message.created` event that created this row. */
   readonly seq: number;
   readonly createdAt: number;
+  /** Structured tool steps of a streamed assistant reply (v16). */
+  readonly toolCalls?: StoredToolCall[];
+  /** Absent unless the reply answers another message. */
+  readonly replyToMessageId?: string;
 }
 
 export interface SendMessageResult {
@@ -208,6 +219,7 @@ function toMessageView(row: {
   body: string;
   seq: number;
   createdAt: number;
+  toolCalls?: StoredToolCall[];
 }): MessageView {
   return {
     messageId: row.id,
@@ -216,6 +228,7 @@ function toMessageView(row: {
     body: row.body,
     seq: row.seq,
     createdAt: row.createdAt,
+    ...(row.toolCalls === undefined ? {} : { toolCalls: row.toolCalls }),
   };
 }
 
@@ -339,6 +352,7 @@ function messageNotificationEvent(
     readonly senderId: string;
     readonly body: string;
     readonly createdAt: number;
+    readonly replyToMessageId?: string;
   },
   workspaceId: string,
 ): StoredEvent {
@@ -354,11 +368,25 @@ function messageNotificationEvent(
       content: row.body,
       createdAt: row.createdAt,
       seq: event.seq,
+      ...(row.replyToMessageId === undefined
+        ? {}
+        : { replyToMessageId: row.replyToMessageId }),
     },
     ts: event.ts,
     prevHash: event.prevHash ?? null,
     workspaceId,
   };
+}
+
+/** What the stream service hands over once a reply is complete. */
+export interface AssistantMessageInput {
+  readonly channelId: string;
+  readonly senderId: string;
+  readonly body: string;
+  readonly toolCalls?: readonly StoredToolCall[];
+  readonly replyToMessageId?: string;
+  /** `aborted` when the producer disconnected mid-reply (event payload only). */
+  readonly status?: 'completed' | 'aborted';
 }
 
 // ---------------------------------------------------------------------------
@@ -623,33 +651,103 @@ export class ChannelsService {
       );
     }
 
+    return this.#persistMessage(
+      { channelId: channel.id, senderId: actor.agentId, body },
+      channel.workspaceId,
+    );
+  }
+
+  /**
+   * Persist a streamed assistant reply — the one durable write of a stream.
+   *
+   * Same order as {@link send} (event first, row second, both in one
+   * transaction) so the row, its event and the push still share one `seq`.
+   * Differences: the body may be up to 32 KiB (an assistant answer, not a chat
+   * line), it may be empty when the reply is only tool steps, and the structured
+   * `toolCalls` travel into `messages.tool_calls_json` so history rebuilds the
+   * collapsed card after a refresh.
+   */
+  appendAssistantMessage(
+    input: AssistantMessageInput,
+    workspaceId: string = this.#workspaceId,
+  ): SendMessageResult {
+    const channel = this.#requireChannel(input.channelId, workspaceId);
+    if (!this.#members.isMember(channel.id, input.senderId, channel.workspaceId)) {
+      throw notAMember(channel.id);
+    }
+    const toolCalls =
+      input.toolCalls === undefined || input.toolCalls.length === 0
+        ? undefined
+        : [...input.toolCalls];
+    if (input.body.trim().length === 0 && toolCalls === undefined) {
+      throw invalidParams('an assistant reply needs text or tool calls', 'body');
+    }
+    if (utf8ByteLength(input.body) > MAX_STREAM_TEXT_BYTES) {
+      throw invalidParams(
+        `body must be at most ${MAX_STREAM_TEXT_BYTES} bytes`,
+        'body',
+      );
+    }
+    return this.#persistMessage(
+      {
+        channelId: channel.id,
+        senderId: input.senderId,
+        body: input.body,
+        ...(toolCalls === undefined ? {} : { toolCalls }),
+        ...(input.replyToMessageId === undefined
+          ? {}
+          : { replyToMessageId: input.replyToMessageId }),
+        ...(input.status === undefined ? {} : { status: input.status }),
+      },
+      channel.workspaceId,
+    );
+  }
+
+  /** Shared write path: append event, insert row, fan out after commit. */
+  #persistMessage(
+    input: {
+      readonly channelId: string;
+      readonly senderId: string;
+      readonly body: string;
+      readonly toolCalls?: readonly StoredToolCall[];
+      readonly replyToMessageId?: string;
+      readonly status?: 'completed' | 'aborted';
+    },
+    workspaceId: string,
+  ): SendMessageResult {
     const createdAt = this.#clock();
     const messageId = this.#nextId('message');
 
     const persisted = withTransaction(this.#db, () => {
       const event = this.#events.append({
-        aggregateId: aggregateIdOf('channel', channel.id),
+        aggregateId: aggregateIdOf('channel', input.channelId),
         type: 'message.created',
         payload: {
           messageId,
-          channelId: channel.id,
-          senderId: actor.agentId,
-          body,
+          channelId: input.channelId,
+          senderId: input.senderId,
+          body: input.body,
           createdAt,
+          ...(input.replyToMessageId === undefined
+            ? {}
+            : { replyToMessageId: input.replyToMessageId }),
+          ...(input.status === undefined ? {} : { status: input.status }),
+          ...(input.toolCalls === undefined ? {} : { toolCalls: input.toolCalls }),
         },
         ts: createdAt,
-        workspaceId: channel.workspaceId,
+        workspaceId,
       });
       // `messages.seq` == the event's global seq (UNIQUE index enforces that
       // this cursor can never be handed out twice).
       const row = this.#messages.create({
         id: messageId,
-        channelId: channel.id,
-        senderId: actor.agentId,
+        channelId: input.channelId,
+        senderId: input.senderId,
         seq: event.seq,
-        body,
+        body: input.body,
         createdAt,
-        workspaceId: channel.workspaceId,
+        workspaceId,
+        ...(input.toolCalls === undefined ? {} : { toolCalls: input.toolCalls }),
       });
       return { event, row };
     });
@@ -661,15 +759,21 @@ export class ChannelsService {
       body: persisted.row.body,
       seq: persisted.row.seq,
       createdAt: persisted.row.createdAt,
+      ...(persisted.row.toolCalls === undefined
+        ? {}
+        : { toolCalls: persisted.row.toolCalls }),
+      ...(input.replyToMessageId === undefined
+        ? {}
+        : { replyToMessageId: input.replyToMessageId }),
     };
 
     let delivered = 0;
     if (this.#fanout !== undefined) {
       const memberIds = this.#members
-        .listByChannel(channel.id, channel.workspaceId)
+        .listByChannel(input.channelId, workspaceId)
         .map((member) => member.agentId);
       delivered = this.#fanout(
-        messageNotificationEvent(persisted.event, persisted.row, channel.workspaceId),
+        messageNotificationEvent(persisted.event, persisted.row, workspaceId),
         memberIds,
       );
     }

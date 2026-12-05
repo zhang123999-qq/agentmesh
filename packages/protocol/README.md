@@ -39,7 +39,7 @@ throw new ProtocolError(JsonRpcErrorCode.VersionConflict, undefined, {
 
 // 构造请求
 const frame = createJsonRpcRequest(METHODS.channel.list, { channelId: 'chn_1' });
-console.log(frame.jsonrpc, PROTOCOL_VERSION); // '2.0' '1.0.0'
+console.log(frame.jsonrpc, PROTOCOL_VERSION); // '2.0' '1.1.0'
 ```
 
 ## 关键约定

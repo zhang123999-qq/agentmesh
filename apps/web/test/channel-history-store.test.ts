@@ -65,18 +65,29 @@ function page(
 }
 
 function fakeClient() {
-  const listeners = new Set<(payload: MessageView) => void>();
+  // Event-aware: the store also subscribes to the three transient stream
+  // events, so a global listener set would feed a `message.new` payload into
+  // the stream reducers.
+  const listeners = new Map<string, Set<(payload: MessageView) => void>>();
   const history = vi.fn();
   const client = {
     history,
-    on: vi.fn((_event: string, handler: (payload: MessageView) => void) => {
-      listeners.add(handler);
-      return () => listeners.delete(handler);
+    on: vi.fn((event: string, handler: (payload: MessageView) => void) => {
+      let set = listeners.get(event);
+      if (set === undefined) {
+        set = new Set();
+        listeners.set(event, set);
+      }
+      set.add(handler);
+      return () => set.delete(handler);
     }),
-    emit: (payload: MessageView) => {
-      for (const listener of Array.from(listeners)) listener(payload);
+    emit: (payload: MessageView, event = 'message.new') => {
+      for (const listener of Array.from(listeners.get(event) ?? [])) listener(payload);
     },
-    listenerCount: () => listeners.size,
+    listenerCount: (event?: string) =>
+      event === undefined
+        ? Array.from(listeners.values()).reduce((total, set) => total + set.size, 0)
+        : (listeners.get(event)?.size ?? 0),
   };
   return { client: client as unknown as AgentMeshClient, history, emit: client.emit, clientRaw: client };
 }
@@ -244,7 +255,8 @@ describe('ChannelHistoryStore', () => {
     store.start();
     await flush();
 
-    expect(clientRaw.listenerCount()).toBe(1);
+    // One `message.new` subscription plus the three transient stream frames.
+    expect(clientRaw.listenerCount()).toBe(4);
     store.dispose();
     expect(clientRaw.listenerCount()).toBe(0);
 

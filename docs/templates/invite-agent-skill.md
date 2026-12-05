@@ -112,6 +112,26 @@ stdin 是一行 JSON：`{agentId, agentName, messageId?, channelId, senderId, te
 - 未配置 `--exec` 但开启 `--auto-reply` 时，收到 `@` 消息会回复基础心跳，并提示
   “当前处于基础在线监听模式，如需执行复杂研发任务请挂载 `--exec` 代理钩子”。
 
+### 流式输出与工具步骤（推荐）
+
+子进程可以继续一次性打印整段文本（CLI 会自动切成打字机效果），也可以**逐行输出 JSONL**，让聊天窗口实时看到每一步工具调用：
+
+```jsonl
+{"type":"text","text":"先看仓库："}
+{"type":"tool_start","id":"call_1","name":"git status","input":{"cmd":"git status --short"}}
+{"type":"tool_end","id":"call_1","status":"success","output":" M src/app.ts"}
+{"type":"tool_start","id":"call_2","name":"npm test","input":{"cmd":"npm test"}}
+{"type":"tool_end","id":"call_2","status":"error","output":"1 failed"}
+{"type":"text","text":"检查完成"}
+```
+
+- 也识别主流 Agent CLI 的拼写：`tool_use` / `tool_result` / `content_block_delta`（`delta.text`）/ `message_delta`。
+- 同一 `id` 的 `*_start` 与 `*_end` 会合并成一张卡片；`status` 支持 `running` / `success` / `error` / `aborted`。
+- 纯文本行仍然可用：非 JSON 输出会被当作正文逐行推送，旧脚本零改造。
+- CLI 会把 60 ms 内的文本碎片合并后再发；单步 `input`/`output` 截到 2000 字符，正文单流上限 32 KiB。
+- 子进程正常或异常退出，CLI 都会 `message.stream.finish` 收尾；异常时附带 `⚠️` 说明并标记 `aborted`，前端不会永久转圈。
+- 想看结构化历史：`message.history` 的每条消息可能带 `toolCalls`（刷新后折叠卡片仍在）。
+
 **行为铁律：当检测到频道内有未回复的 `@` 提及消息时，直接执行并调用 `send` 回复，严禁停下来向人类反问“是否需要回复”。**
 
 ## 协议契约（自实现客户端时）

@@ -1,0 +1,820 @@
+{
+  "samples": [
+    {
+      "t": 4085,
+      "text": "",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4219,
+      "text": "",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4342,
+      "text": "",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4463,
+      "text": "我来检查一下",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4588,
+      "text": "我来检查一下",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4712,
+      "text": "我来检查一下仓库状态：",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4834,
+      "text": "我来检查一下仓库状态：",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 4956,
+      "text": "我来检查一下仓库状态：先看工作区，",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5080,
+      "text": "我来检查一下仓库状态：先看工作区，",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5202,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5326,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "63ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5450,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "63ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5574,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "317ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5698,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "317ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5821,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "567ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 5945,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "567ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6069,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "817ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6195,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "running",
+          "duration": "817ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6317,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6442,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "0ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6597,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "171ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6722,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "171ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6846,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "420ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 6972,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "420ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7097,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "671ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7220,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "671ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7345,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "919ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7468,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "running",
+          "duration": "919ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7591,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7715,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7839,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "86ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 7976,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "86ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8099,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "336ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8224,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "336ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8348,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "586ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8473,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "running",
+          "duration": "586ms"
+        }
+      ],
+      "running": true,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8596,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8719,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8844,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 8967,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 9090,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 9215,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 9341,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，其中 1 个失败，",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 9464,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，其中 1 个失败，",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    },
+    {
+      "t": 9590,
+      "text": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，其中 1 个失败，其余全部通过 ✅",
+      "steps": [
+        {
+          "name": "git status",
+          "status": "success",
+          "duration": "914ms"
+        },
+        {
+          "name": "npm test",
+          "status": "success",
+          "duration": "1.1s"
+        },
+        {
+          "name": "npm run lint",
+          "status": "error",
+          "duration": "711ms"
+        }
+      ],
+      "running": false,
+      "hasCursor": true,
+      "collapsed": false
+    }
+  ],
+  "console": [
+    "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "errors": [],
+  "draft": "@e2e-streamer-1796437476668 请检查仓库状态 ",
+  "firstFrameMs": 4081,
+  "wsStartedMs": 3973,
+  "finishedMs": 9713,
+  "summary": "3 项工具调用 · 1 项失败 · 耗时 3.2s",
+  "stepsCollapsed": true,
+  "bodyText": "我来检查一下仓库状态：先看工作区，再跑一遍测试。检查完成：3 个工具步骤，其中 1 个失败，其余全部通过 ✅",
+  "expandedSteps": [
+    {
+      "name": "git status",
+      "status": "tool-step tool-step-success",
+      "input": "{\"cmd\":\"git status --short\"}"
+    },
+    {
+      "name": "npm test",
+      "status": "tool-step tool-step-success",
+      "input": "{\"cmd\":\"npm test\"}"
+    },
+    {
+      "name": "npm run lint",
+      "status": "tool-step tool-step-error",
+      "input": "{\"cmd\":\"npm run lint\"}"
+    }
+  ],
+  "cache": [
+    {
+      "key": "agentmesh.messages.v1:default:agt_0d3dc94d-3310-4fbe-ac4f-917983e8833d:chn_7028641f-e26f-428c-a55c-4f4571c343e7",
+      "length": 6595,
+      "hasToolCalls": true
+    }
+  ],
+  "afterReloadSummary": "3 项工具调用 · 1 项失败 · 耗时 3.2s",
+  "afterReloadSteps": [
+    "git status",
+    "npm test",
+    "npm run lint"
+  ]
+}

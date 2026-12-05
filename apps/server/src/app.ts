@@ -49,6 +49,11 @@ import {
   type TasksService,
 } from './modules/tasks.js';
 import { registerSystemModule } from './modules/system.js';
+import {
+  registerStreamsModule,
+  type StreamsModuleOptions,
+  type StreamsService,
+} from './modules/streams.js';
 import { HashChainMonitor } from './modules/hash-chain.js';
 import { registerRevocationModule } from './modules/revocation.js';
 import { registerInviteModule, type InviteModuleOptions, type InvitesService } from './modules/invites.js';
@@ -58,6 +63,7 @@ import { MetricsRegistry } from './metrics.js';
 import { TokenRevocationRegistry } from './auth/revocation.js';
 import { createHandlerRegistry, type HandlerRegistry } from './registry.js';
 import { WsGateway, type WsGatewayOptions } from './ws/gateway.js';
+import { streamNotification } from './ws/framing.js';
 
 /** An opened store: the raw handle plus every DAO. */
 export interface ServerStore {
@@ -160,6 +166,17 @@ export interface BuildServerOptions {
     WsGatewayOptions,
     'server' | 'dispatcher' | 'tokens' | 'events' | 'logger'
   >;
+  /**
+   * Register the streaming assistant module (`message.stream.*`, v1.1).
+   * Default: on whenever the channel module is wired. Turn it off when the
+   * caller installs its own stream stubs.
+   */
+  readonly registerStreams?: boolean;
+  /** Stream-module overrides (id factory, clock, timeouts) — mostly for tests. */
+  readonly streams?: Omit<
+    StreamsModuleOptions,
+    'channels' | 'members' | 'accounts' | 'messages' | 'broadcast' | 'workspaceId'
+  >;
 }
 
 declare module 'fastify' {
@@ -181,6 +198,8 @@ declare module 'fastify' {
     accounts?: AccountsService;
     /** Channel/message service, present when the US-007 module is registered. */
     channels?: ChannelsService;
+    /** Streaming assistant service, present when the v1.1 module is registered. */
+    streams?: StreamsService;
     /** Task lifecycle service, present when the US-008 module is registered. */
     tasks?: TasksService;
     /** Invite service, present when the P1 module is registered. */
@@ -374,6 +393,8 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
   }
 
   // ---- WebSocket gateway (US-006) ----------------------------------------
+  /** Late-bound: streams are registered after the channel module (they need it). */
+  let streamsService: StreamsService | undefined;
   if (store !== undefined && options.websocket !== false) {
     const gateway = new WsGateway({
       server: app.server,
@@ -403,6 +424,13 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
         burst: config.wsAgentBurst,
       },
       ...options.ws,
+      // A producer that vanishes mid-reply leaves an active stream behind; its
+      // socket close is the only signal that no `finish` will ever arrive, so
+      // the reply is persisted as `aborted` here and the UI stops spinning.
+      onSessionClosed: (info) => {
+        options.ws?.onSessionClosed?.(info);
+        streamsService?.abortBySession(info.sessionId);
+      },
     });
     app.decorate('ws', gateway);
     // Presence snapshot: the broadcast `presence.update` frames only describe
@@ -471,6 +499,40 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
         ...options.channels,
       }),
     );
+  }
+
+  // ---- streaming assistant replies (v1.1) --------------------------------
+  if (
+    store !== undefined &&
+    app.channels !== undefined &&
+    options.registerStreams !== false
+  ) {
+    const gateway = app.ws;
+    streamsService = registerStreamsModule(registry, {
+      channels: store.repos.channels,
+      members: store.repos.channelMembers,
+      accounts: store.repos.accounts,
+      messages: app.channels,
+      workspaceId: 'default',
+      // Transient frames: members only, no event row, no `seq`.
+      ...(gateway === undefined
+        ? {}
+        : {
+            broadcast: (
+              method: 'message.stream.started' | 'message.stream.delta' | 'message.stream.finished',
+              payload: unknown,
+              agentIds: readonly string[],
+              workspaceId: string,
+            ) =>
+              gateway.publishTransientToAgents(
+                streamNotification(method, payload),
+                agentIds,
+                workspaceId,
+              ),
+          }),
+      ...options.streams,
+    });
+    app.decorate('streams', streamsService);
   }
 
   // ---- task module (US-008) ---------------------------------------------

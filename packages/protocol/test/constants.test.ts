@@ -61,7 +61,7 @@ describe('error codes', () => {
 describe('method names', () => {
   it('lists every public method exactly once', () => {
     expect(new Set(METHOD_NAMES).size).toBe(METHOD_NAMES.length);
-    expect(METHOD_NAMES).toHaveLength(34);
+    expect(METHOD_NAMES).toHaveLength(37);
   });
 
   it('contains the required method names', () => {
@@ -109,7 +109,7 @@ describe('protocol version negotiation', () => {
   it('exposes a semver protocol version', () => {
     expect(parseProtocolVersion(PROTOCOL_VERSION)).toEqual({
       major: 1,
-      minor: 0,
+      minor: 1,
       patch: 0,
     });
     expect(parseProtocolVersion('1.0')).toBeNull();

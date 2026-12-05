@@ -11,6 +11,7 @@ export * from './version.js';
 export * from './errors.js';
 export * from './jsonrpc.js';
 export * from './events.js';
+export * from './streams.js';
 export * from './frames.js';
 export * from './methods.js';
 export * from './params.js';

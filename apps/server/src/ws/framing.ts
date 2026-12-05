@@ -225,6 +225,24 @@ export function presenceNotification(payload: PresenceUpdatePayload): JsonRpcNot
   };
 }
 
+/**
+ * Streaming frame → transient notification.
+ *
+ * Same envelope as an event notification (`method` = the type, `params` =
+ * payload) but **without** the `seq`/`aggregateId` wrapper: there is no event
+ * row to point at. Clients parse `params` directly with the matching schema.
+ */
+export function streamNotification(
+  method: 'message.stream.started' | 'message.stream.delta' | 'message.stream.finished',
+  payload: unknown,
+): JsonRpcNotification {
+  return {
+    jsonrpc: JSON_RPC_VERSION,
+    method,
+    params: payload as unknown as JsonRpcParams,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // JSON-RPC error frames
 // ---------------------------------------------------------------------------

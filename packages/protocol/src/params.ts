@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 import { accountRoleSchema, taskReviewDecisionSchema } from './events.js';
+import {
+  MAX_STREAM_TOOL_CALLS,
+  toolCallParamSchema,
+} from './streams.js';
 
 /**
  * JSON-RPC params for the US-011 execution methods.
@@ -86,6 +90,70 @@ export const messageHistoryParamsSchema = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 export type MessageHistoryParams = z.infer<typeof messageHistoryParamsSchema>;
+
+/**
+ * Streaming assistant reply params (v1.1). The schemas carry wire-level limits
+ * only; the server re-validates and enforces the stateful caps (5 live streams
+ * per account, 32 KiB body, 50 tool steps) inside the stream service.
+ */
+export const messageStreamStartParamsSchema = z.object({
+  channelId: z.string().min(1).max(128),
+  /** When the reply answers a specific message. */
+  replyToMessageId: z.string().min(1).max(128).optional(),
+});
+export type MessageStreamStartParams = z.infer<typeof messageStreamStartParamsSchema>;
+
+export const messageStreamDeltaParamsSchema = z
+  .object({
+    channelId: z.string().min(1).max(128),
+    streamId: z.string().min(1).max(128),
+    textDelta: z.string().optional(),
+    toolCall: toolCallParamSchema.optional(),
+  })
+  .refine(
+    (value) => value.textDelta !== undefined || value.toolCall !== undefined,
+    { message: 'textDelta or toolCall is required', path: ['textDelta'] },
+  );
+export type MessageStreamDeltaParams = z.infer<typeof messageStreamDeltaParamsSchema>;
+
+export const messageStreamFinishParamsSchema = z.object({
+  channelId: z.string().min(1).max(128),
+  streamId: z.string().min(1).max(128),
+  /** Final body; omitted ⇒ the server's authoritative in-memory buffer. */
+  text: z.string().optional(),
+  /** Final step list; omitted ⇒ the server's authoritative in-memory map. */
+  toolCalls: z.array(toolCallParamSchema).max(MAX_STREAM_TOOL_CALLS).optional(),
+  status: z.enum(['completed', 'aborted']).optional(),
+});
+export type MessageStreamFinishParams = z.infer<typeof messageStreamFinishParamsSchema>;
+
+export const messageStreamStartResultSchema = z.object({
+  streamId: z.string().min(1),
+  channelId: z.string().min(1),
+  startedAt: z.number(),
+});
+export type MessageStreamStartResult = z.infer<typeof messageStreamStartResultSchema>;
+
+export const messageStreamDeltaResultSchema = z.object({
+  streamId: z.string().min(1),
+  deltaSeq: z.number().int().positive(),
+  /** Bytes accumulated so far (clients can show a progress hint). */
+  textBytes: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+});
+export type MessageStreamDeltaResult = z.infer<typeof messageStreamDeltaResultSchema>;
+
+export const messageStreamFinishResultSchema = z.object({
+  messageId: z.string().min(1),
+  channelId: z.string().min(1),
+  seq: z.number(),
+  createdAt: z.number(),
+  status: z.enum(['completed', 'aborted']),
+  textBytes: z.number().int().nonnegative(),
+  toolCalls: z.number().int().nonnegative(),
+  delivered: z.number().int().nonnegative(),
+});
+export type MessageStreamFinishResult = z.infer<typeof messageStreamFinishResultSchema>;
 
 export const taskBidParamsSchema = z.object({
   taskId: z.string().min(1),

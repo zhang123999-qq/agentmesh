@@ -140,4 +140,4 @@ fail / review / reassign / cancel / dependency.failed），按 `taskId` 或
 - 传输：`src/node-transport.ts` 是唯一 import `ws` 的文件。
 - 重连/去重/epoch/resume：全部由 `AgentMeshClient` 负责；watch 使用
   `autoReconnect: true`，一次性命令使用 `false`。
-- 协议方法：CLI 只调用协议里已注册的方法（当前共 34 个），不新增方法、不改 WS `maxPayload`。
+- 协议方法：CLI 只调用协议里已注册的方法（当前共 37 个），不新增方法、不改 WS `maxPayload`。

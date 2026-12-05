@@ -24,7 +24,7 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 | `workspaces` | 租户注册表（v9）：seed `default`；v10 起带 `invite_code / invite_expires_at / disabled_at / max_agents` |
 | `channels` | 频道 |
 | `channel_members` | 频道成员（`(workspace_id, channel_id, agent_id)` 复合主键，`add` 幂等）；v9 起主键含 `workspace_id` |
-| `messages` | 消息；`seq` 与 `events.seq` 属同一全局序列空间，用于历史分页与流式去重；v3 起 `uq_messages_seq` 强制**全局唯一** |
+| `messages` | 消息；`seq` 与 `events.seq` 属同一全局序列空间，用于历史分页与流式去重；v3 起 `uq_messages_seq` 强制**全局唯一**；v16 加 `tool_calls_json`（流式工具步骤，可空） |
 | `tasks` | 任务；`version` 用于乐观并发 CAS |
 | `task_bids` | 竞标；OR-Set 元素级删除元数据 + 压缩游标 |
 | `events` | 只追加事件日志；`seq INTEGER PRIMARY KEY AUTOINCREMENT`（全局单调递增、全局唯一、不复用） |
@@ -48,7 +48,7 @@ repos.tasks.updateWithVersion(task.id, task.version, { status: 'awarded', assign
 
 v10 起 `workspaces` 还承载租户生命周期（`invite_code / invite_expires_at / disabled_at /
 max_agents`），v12 的邀请码与 `accounts.disabled_at`、v13 的 `refresh_tokens`、
-v14 的 `accounts.token_valid_after` 都按 `workspace_id` 归属（账号级水位线跟随账号所属租户）。
+v14 的 `accounts.token_valid_after` 都按 `workspace_id` 归属（账号级水位线跟随账号所属租户）；v16 的 `messages.tool_calls_json` 跟随消息行。
 
 ## 迁移
 
@@ -78,6 +78,7 @@ v14 的 `accounts.token_valid_after` 都按 `workspace_id` 归属（账号级水
 | v13 | `refresh_tokens` | `refresh_tokens(token_hash PK, agent_id, workspace_id, created_at, expires_at, rotated_at, revoked_at)` + `idx_refresh_tokens_agent` / `idx_refresh_tokens_expiry`；**只存 SHA-256**，`expires_at` 是 epoch **秒**（对齐 JWT `exp`），其余时间戳为毫秒 |
 | v14 | `account_token_valid_after` | `accounts.token_valid_after`（epoch 秒）：`agent.resetSecret` 的 JWT 水位线，`iat < watermark` 的 token 一律 `-32001`；单调只增 |
 | v15 | `invite_suggested_name` | `invites.suggested_name`（可空）：签发时钉死推荐注册名，手册据此告诉模型 `join --name` 传什么；未设置仍由受邀方自选 |
+| v16 | `message_tool_calls` | `messages.tool_calls_json`（可空 TEXT）：结构化的工具调用数组；`MessagesDao` 防御式解析，坏 JSON / 非数组 / 鬼条目一律降级为“无工具卡片”，历史页永不因脏数据崩溃 |
 
 v5 的索引是**强制约束**：如果已有数据库里存在重复的
 `(workspace_id, aggregate_id, version)`，迁移会明确失败而不是静默跳过；先修复重复行再启动。

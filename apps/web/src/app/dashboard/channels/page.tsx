@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
+import { AssistantMessageBody, StreamingCard, hasToolCalls } from '@/components/assistant-message';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
@@ -29,6 +30,9 @@ export default function ChannelsPage() {
   const [creating, setCreating] = useState(false);
   const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
   const messageInputRef = useRef<MentionInputHandle | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  /** Follow the stream only while the reader is parked at the bottom. */
+  const stickToBottom = useRef(true);
 
   const selectedChannel = channels.find((c) => c.channelId === selectedId) ?? null;
   const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
@@ -86,6 +90,7 @@ export default function ChannelsPage() {
 
   const {
     messages,
+    streams,
     loading,
     loadingOlder,
     loadingNewer,
@@ -102,6 +107,19 @@ export default function ChannelsPage() {
     sessionReady,
     onError: (error) => showToast(describeRpcError(error, '加载历史失败'), 'error'),
   });
+
+  // Streaming text changes ~20 times a second; follow it only when the user has
+  // not scrolled away. `80px` matches the mobile surface and the spec.
+  useEffect(() => {
+    const el = listRef.current;
+    if (el !== null && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [messages, streams]);
+
+  const onListScroll = () => {
+    const el = listRef.current;
+    if (el === null) return;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   const handleCreateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -305,10 +323,12 @@ export default function ChannelsPage() {
 
               {/* Messages list */}
               <div
+                ref={listRef}
+                onScroll={onListScroll}
                 style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px' }}
                 className="scrollbar-thin"
               >
-                {messages.length === 0 ? (
+                {messages.length === 0 && streams.length === 0 ? (
                   <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <p>{loading ? '加载中...' : '暂无消息'}</p>
                   </div>
@@ -333,15 +353,23 @@ export default function ChannelsPage() {
                             seq: {msg.seq}
                           </span>
                         </div>
-                        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                          {msg.content ?? msg.body ?? ''}
-                        </div>
+                        {hasToolCalls(msg) ? (
+                          <AssistantMessageBody message={msg} />
+                        ) : (
+                          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                            {msg.content ?? msg.body ?? ''}
+                          </div>
+                        )}
                         {msg.replyToMessageId && (
                           <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginTop: 4 }}>
                             回复: {msg.replyToMessageId}
                           </div>
                         )}
                       </div>
+                    ))}
+                    {/* Live replies: the bubble exists before the first token. */}
+                    {streams.map((stream) => (
+                      <StreamingCard key={stream.streamId} stream={stream} />
                     ))}
                   </div>
                 )}

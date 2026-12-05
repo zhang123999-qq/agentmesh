@@ -11,6 +11,24 @@ export interface Message {
   body: string;
   createdAt: number;
   workspaceId: string;
+  /**
+   * Structured tool steps of a streamed assistant reply (v16), in call order.
+   * `undefined` for every ordinary message — the column is nullable and an
+   * empty array is normalised to `undefined` so `message.history` stays lean.
+   */
+  toolCalls?: StoredToolCall[];
+}
+
+/** One tool step as persisted in `messages.tool_calls_json`. */
+export interface StoredToolCall {
+  id: string;
+  name: string;
+  title?: string;
+  status: 'running' | 'success' | 'error' | 'aborted';
+  input?: string;
+  output?: string;
+  startedAt: number;
+  finishedAt?: number;
 }
 
 export interface CreateMessageInput {
@@ -22,9 +40,11 @@ export interface CreateMessageInput {
   body: string;
   createdAt?: number;
   workspaceId?: string;
+  /** Streamed tool steps (v16); omitted for ordinary messages. */
+  toolCalls?: readonly StoredToolCall[];
 }
 
-export type UpdateMessagePatch = Partial<Pick<Message, 'body'>>;
+export type UpdateMessagePatch = Partial<Pick<Message, 'body' | 'toolCalls'>>;
 
 export interface ListMessagesOptions {
   workspaceId?: string;
@@ -45,9 +65,47 @@ interface MessageRow {
   body: string;
   created_at: number;
   workspace_id: string;
+  /** v16; NULL for messages written before the migration. */
+  tool_calls_json?: string | null;
+}
+
+/**
+ * Parse `tool_calls_json` defensively: a corrupted or hand-edited column must
+ * degrade to "no tool cards", never break a history page.
+ */
+function parseToolCalls(raw: string | null | undefined): StoredToolCall[] | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const calls: StoredToolCall[] = [];
+    for (const entry of parsed) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const call = entry as Partial<StoredToolCall>;
+      if (typeof call.id !== 'string' || typeof call.name !== 'string') continue;
+      const status =
+        call.status === 'success' || call.status === 'error' || call.status === 'aborted'
+          ? call.status
+          : 'running';
+      calls.push({
+        id: call.id,
+        name: call.name,
+        status,
+        startedAt: typeof call.startedAt === 'number' ? call.startedAt : 0,
+        ...(typeof call.title === 'string' ? { title: call.title } : {}),
+        ...(typeof call.input === 'string' ? { input: call.input } : {}),
+        ...(typeof call.output === 'string' ? { output: call.output } : {}),
+        ...(typeof call.finishedAt === 'number' ? { finishedAt: call.finishedAt } : {}),
+      });
+    }
+    return calls.length === 0 ? undefined : calls;
+  } catch {
+    return undefined;
+  }
 }
 
 function mapMessage(row: MessageRow): Message {
+  const toolCalls = parseToolCalls(row.tool_calls_json);
   return {
     id: row.id,
     channelId: row.channel_id,
@@ -56,6 +114,7 @@ function mapMessage(row: MessageRow): Message {
     body: row.body,
     createdAt: row.created_at,
     workspaceId: row.workspace_id,
+    ...(toolCalls === undefined ? {} : { toolCalls }),
   };
 }
 
@@ -72,11 +131,15 @@ export class MessagesDao {
       body: input.body,
       created_at: input.createdAt ?? Date.now(),
       workspace_id: input.workspaceId ?? DEFAULT_WORKSPACE_ID,
+      tool_calls_json:
+        input.toolCalls === undefined || input.toolCalls.length === 0
+          ? null
+          : JSON.stringify(input.toolCalls),
     };
     this.db
       .prepare(
-        `INSERT INTO messages (id, channel_id, sender_id, seq, body, created_at, workspace_id)
-         VALUES (@id, @channel_id, @sender_id, @seq, @body, @created_at, @workspace_id)`,
+        `INSERT INTO messages (id, channel_id, sender_id, seq, body, created_at, workspace_id, tool_calls_json)
+         VALUES (@id, @channel_id, @sender_id, @seq, @body, @created_at, @workspace_id, @tool_calls_json)`,
       )
       .run(row);
     return mapMessage(row);
@@ -125,12 +188,23 @@ export class MessagesDao {
     patch: UpdateMessagePatch,
     workspaceId: string = DEFAULT_WORKSPACE_ID,
   ): Message | undefined {
-    if (patch.body === undefined) {
+    if (patch.body === undefined && patch.toolCalls === undefined) {
       return this.get(id, workspaceId);
     }
+    const assignments: string[] = [];
+    const params: SqlValue[] = [];
+    if (patch.body !== undefined) {
+      assignments.push('body = ?');
+      params.push(patch.body);
+    }
+    if (patch.toolCalls !== undefined) {
+      assignments.push('tool_calls_json = ?');
+      params.push(patch.toolCalls.length === 0 ? null : JSON.stringify(patch.toolCalls));
+    }
+    params.push(id, workspaceId);
     const result = this.db
-      .prepare('UPDATE messages SET body = ? WHERE id = ? AND workspace_id = ?')
-      .run(patch.body, id, workspaceId);
+      .prepare(`UPDATE messages SET ${assignments.join(', ')} WHERE id = ? AND workspace_id = ?`)
+      .run(...params);
     return result.changes > 0 ? this.get(id, workspaceId) : undefined;
   }
 

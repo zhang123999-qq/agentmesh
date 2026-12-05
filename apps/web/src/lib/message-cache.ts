@@ -216,11 +216,67 @@ export function readChannelCache(
 }
 
 /**
+ * Delete the oldest *other* channel entries, oldest `savedAt` first.
+ *
+ * Used when `localStorage.setItem` throws `QuotaExceededError`: a streaming
+ * reply with 50 tool cards is much bigger than a chat line, so the cache that
+ * has been filling for weeks must make room instead of the write failing and
+ * the conversation disappearing after an F5.
+ *
+ * @returns how many entries were evicted (0 when nothing else is cached).
+ */
+export function evictOldestChannelCaches(
+  storage: CacheStorage | undefined,
+  keepKey: string,
+  count = 1,
+): number {
+  if (storage === undefined) return 0;
+  const candidates = readIndex(storage).filter((key) => key !== keepKey);
+  if (candidates.length === 0) return 0;
+  const aged = candidates.map((key) => {
+    let savedAt = 0;
+    try {
+      const raw = storage.getItem(key);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as Partial<CachePayload> | null;
+        if (typeof parsed?.savedAt === 'number') savedAt = parsed.savedAt;
+      }
+    } catch {
+      // Unreadable entry: treat it as the oldest and let it go first.
+      savedAt = 0;
+    }
+    return { key, savedAt };
+  });
+  aged.sort((a, b) => a.savedAt - b.savedAt);
+  let evicted = 0;
+  for (const entry of aged) {
+    if (evicted >= count) break;
+    try {
+      storage.removeItem(entry.key);
+      evicted += 1;
+    } catch {
+      // Keep going: one stubborn key must not block the rest.
+    }
+  }
+  if (evicted > 0) {
+    const removed = new Set(aged.slice(0, evicted).map((entry) => entry.key));
+    writeIndex(
+      storage,
+      readIndex(storage).filter((key) => !removed.has(key)),
+    );
+  }
+  return evicted;
+}
+
+/**
  * Persist the current page for a channel and return what was actually stored.
  *
  * Writes merge with the previous entry (a page fetched just before a live push
  * must not drop that push), keep only the newest {@link MAX_CACHED_MESSAGES},
- * and degrade to a smaller page when the browser says the quota is full.
+ * and degrade in two steps when the browser says the quota is full:
+ * evict the oldest other-channel entries first, then shrink this channel's page
+ * to {@link QUOTA_FALLBACK_MESSAGES}. A failed write never throws — a cache miss
+ * only costs a `message.history` round-trip.
  */
 export function writeChannelCache(
   storage: CacheStorage | undefined,
@@ -243,10 +299,18 @@ export function writeChannelCache(
   };
 
   if (merged.length > 0 && !store(merged)) {
-    merged = merged.slice(Math.max(0, merged.length - QUOTA_FALLBACK_MESSAGES));
-    if (merged.length === 0 || !store(merged)) {
-      dropChannelCache(storage, scope);
-      return null;
+    // QuotaExceededError (or Safari's "private mode" rejection): make room by
+    // dropping the least recently written channels, then retry the real page.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (evictOldestChannelCaches(storage, key, 1) === 0) break;
+      if (store(merged)) break;
+    }
+    if (!store(merged)) {
+      merged = merged.slice(Math.max(0, merged.length - QUOTA_FALLBACK_MESSAGES));
+      if (merged.length === 0 || !store(merged)) {
+        dropChannelCache(storage, scope);
+        return null;
+      }
     }
   }
   if (merged.length === 0) {

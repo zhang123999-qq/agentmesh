@@ -5,10 +5,14 @@ import {
   isDomainOnlyEventType,
   isNotificationEventType,
   isProtocolVersionCompatible,
+  isStreamEventType,
   nextJsonRpcId,
   presenceUpdatePayloadSchema,
   safeParseDomainEventNotification,
   safeParseEventNotification,
+  safeParseStreamDelta,
+  safeParseStreamFinished,
+  safeParseStreamStarted,
   type AccountAuthenticatedPayload,
   type AccountRegisteredPayload,
   type AccountSecretResetPayload,
@@ -34,7 +38,16 @@ import {
   type JsonRpcParams,
   type MessageCreatedPayload,
   type MessageHistoryParams,
+  type MessageStreamDeltaParams,
+  type MessageStreamDeltaResult,
+  type MessageStreamFinishParams,
+  type MessageStreamFinishResult,
+  type MessageStreamStartParams,
+  type MessageStreamStartResult,
   type PresenceUpdatePayload,
+  type StreamDeltaPayload,
+  type StreamFinishedPayload,
+  type StreamStartedPayload,
   type TaskAwardParams,
   type TaskBidParams,
   type TaskBidPlacedPayload,
@@ -135,6 +148,14 @@ export interface AgentMeshClientOptions {
 
 export interface EventPayloadMap {
   'presence.update': PresenceUpdatePayload;
+  /**
+   * Streaming frames (v1.1). Transient: delivered live to channel members only,
+   * never replayed — after a reconnect the durable result comes from
+   * `message.history`.
+   */
+  'message.stream.started': StreamStartedPayload;
+  'message.stream.delta': StreamDeltaPayload;
+  'message.stream.finished': StreamFinishedPayload;
   'message.new': {
     messageId: string;
     channelId: string;
@@ -611,6 +632,23 @@ export class AgentMeshClient {
     return this.#request(METHODS.message.history, params);
   }
 
+  // ---- streaming assistant replies (v1.1) --------------------------------
+
+  /** Reserve a live bubble in a channel (server keeps the state in memory). */
+  streamStart(params: MessageStreamStartParams): Promise<MessageStreamStartResult> {
+    return this.#request(METHODS.message.streamStart, params);
+  }
+
+  /** Append text / one tool step. Never writes SQLite. */
+  streamDelta(params: MessageStreamDeltaParams): Promise<MessageStreamDeltaResult> {
+    return this.#request(METHODS.message.streamDelta, params);
+  }
+
+  /** Persist the final message and close the stream (one durable write). */
+  streamFinish(params: MessageStreamFinishParams): Promise<MessageStreamFinishResult> {
+    return this.#request(METHODS.message.streamFinish, params);
+  }
+
   /**
    * Pull every message after `afterSeq` via `message.history`, deduped by the
    * global seq. This is the SDK-side gap fallback primitive.
@@ -770,6 +808,19 @@ export class AgentMeshClient {
         if (this.#lastSeenSeq >= parsed.data.seq) return;
         this.#lastSeenSeq = parsed.data.seq;
         this.#dispatch(method, parsed.data.payload, parsed.data);
+      }
+      // Streaming frames are transient: no `seq`, no dedupe watermark, and no
+      // replay. They are parsed with their own schema and dispatched through the
+      // same `on()` handlers so the UI subscribes like any other event.
+      if (isStreamEventType(method)) {
+        const parsed =
+          method === 'message.stream.started'
+            ? safeParseStreamStarted(frame.params)
+            : method === 'message.stream.delta'
+              ? safeParseStreamDelta(frame.params)
+              : safeParseStreamFinished(frame.params);
+        if (parsed.success) this.#dispatch(method, parsed.data);
+        return;
       }
       // Domain-only events, pushed to `system.subscribe` sessions with
       // `includeDomainEvents: true`. Same envelope (global `seq`), same

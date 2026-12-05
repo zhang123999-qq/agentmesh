@@ -40,10 +40,10 @@ import {
   BASIC_LISTEN_HINT,
   DEFAULT_AUTO_REPLY_TEXT,
   isMentioned,
-  runExecHook,
   type ExecMessageContext,
 } from './listen-exec.js';
 import { RecentKeySet, TaskQueue, messageKey } from './listen-queue.js';
+import { AssistantStream, runExecStream } from './stream-bridge.js';
 import { AgentSession, RpcError, authenticate } from './session.js';
 
 const VERSION = '1.0.0';
@@ -75,6 +75,8 @@ interface ChannelView {
   channelId: string;
   name: string;
   memberCount?: number;
+  /** `false` for a channel listed but not joined (history would be `-32002`). */
+  joined?: boolean;
 }
 
 interface ChannelListResult {
@@ -286,6 +288,13 @@ async function commandListen(args: ParsedArgs): Promise<void> {
   let activeSession: AgentSession | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 
+  const exitAfterReplyNow = (socket: AgentSession): void => {
+    if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
+    socket.close();
+    log(`[listen] exit-after-reply replies=${String(replies)}`);
+    finish(0);
+  };
+
   const sendReply = async (channelId: string, body: string): Promise<void> => {
     const socket = activeSession;
     if (socket === undefined || socket.closed) throw new Error('listener is not connected');
@@ -295,12 +304,7 @@ async function commandListen(args: ParsedArgs): Promise<void> {
     });
     replies += 1;
     log(`[reply] sent ${result.messageId}`);
-    if (exitAfterReply) {
-      if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
-      socket.close();
-      log(`[listen] exit-after-reply replies=${String(replies)}`);
-      finish(0);
-    }
+    if (exitAfterReply) exitAfterReplyNow(socket);
   };
 
   const run = async (): Promise<void> => {
@@ -322,15 +326,25 @@ async function commandListen(args: ParsedArgs): Promise<void> {
         log(`[listen] channels=${String(channels.channels.length)}`);
         for (const channel of channels.channels) {
           if (onlyChannel !== undefined && channel.channelId !== onlyChannel) continue;
+          // `channel.list` also enumerates channels the agent has not joined (so
+          // the UI can offer them); history on those is `-32002`, which must skip
+          // rather than tear the whole listener down.
+          if (channel.joined === false) continue;
           // `resume` never replays chat: pull each channel through history.
-          const history = await session.call<HistoryResult>('message.history', {
-            channelId: channel.channelId,
-            limit: 20,
-          });
-          for (const message of history.messages) {
-            if (state.lastSeq === 0 || message.seq > state.lastSeq) state.lastSeq = message.seq;
+          try {
+            const history = await session.call<HistoryResult>('message.history', {
+              channelId: channel.channelId,
+              limit: 20,
+            });
+            for (const message of history.messages) {
+              if (state.lastSeq === 0 || message.seq > state.lastSeq) state.lastSeq = message.seq;
+            }
+            log(`[catch-up] ${channel.channelId} messages=${String(history.messages.length)}`);
+          } catch (error) {
+            log(
+              `[catch-up] ${channel.channelId} skipped: ${error instanceof Error ? error.message : String(error)}`,
+            );
           }
-          log(`[catch-up] ${channel.channelId} messages=${String(history.messages.length)}`);
         }
 
         heartbeatTimer = setInterval(() => session.ping(), 25_000);
@@ -392,14 +406,99 @@ async function commandListen(args: ParsedArgs): Promise<void> {
             );
             queue.push(async () => {
               if (finished) return;
+              const session = activeSession;
+              if (session === undefined || session.closed) {
+                log('[exec] skipped: listener is not connected');
+                return;
+              }
               log(`[exec] start channel=${channelId} seq=${String(seq)}`);
-              const outcome = await runExecHook(execCommand, context, {
-                timeoutMs: Math.max(0, execTimeoutSeconds) * 1000,
-              });
+              // Open the bubble *before* spawning: the first `message.stream.started`
+              // frame is what makes the card appear immediately (< 500 ms), even if
+              // the model takes seconds to produce its first token.
+              let stream: AssistantStream | undefined;
+              if (autoSend) {
+                try {
+                  stream = await AssistantStream.open(session, {
+                    channelId,
+                    ...(message.messageId === undefined
+                      ? {}
+                      : { replyToMessageId: message.messageId }),
+                    onError: (error: unknown) => {
+                      log(
+                        `[stream] error ${error instanceof Error ? error.message : String(error)}`,
+                      );
+                    },
+                  });
+                  log(`[stream] started ${stream.streamId}`);
+                } catch (error) {
+                  // A server without v1.1 (or a transient RPC failure) must not
+                  // cost the reply: fall back to one-shot stdout buffering below.
+                  log(
+                    `[stream] unavailable ${error instanceof Error ? error.message : String(error)}`,
+                  );
+                }
+              }
+
+              const outcome = await runExecStream(
+                execCommand,
+                context,
+                {
+                  onText: ({ text }) => stream?.pushText(text),
+                  onTool: (call) => {
+                    stream?.tool(call);
+                    log(`[tool] ${call.name} ${call.status ?? 'running'}`);
+                  },
+                },
+                { timeoutMs: Math.max(0, execTimeoutSeconds) * 1000 },
+              );
               if (outcome.error !== undefined) log(`[exec] error ${outcome.error}`);
               if (outcome.timedOut) log(`[exec] timeout after ${String(execTimeoutSeconds)}s`);
-              if (outcome.truncated) log('[exec] output exceeded the buffer limit; killed');
-              const output = outcome.stdout.trim();
+              if (outcome.truncated) log('[exec] streamed text exceeded the local buffer limit');
+              // A child that dies mid-stream is the hardest case to debug from
+              // the outside: surface the tail of its stderr with the failure.
+              if (
+                outcome.code !== 0 &&
+                outcome.code !== null &&
+                outcome.stderr.trim() !== ''
+              ) {
+                log(`[exec] stderr ${outcome.stderr.trim().slice(-800)}`);
+              }
+
+              if (stream !== undefined) {
+                const failure =
+                  outcome.error ??
+                  (outcome.timedOut
+                    ? `执行超时（${String(execTimeoutSeconds)}s），已中断。`
+                    : outcome.code === 0 || outcome.code === null
+                      ? undefined
+                      : `子进程退出码 ${String(outcome.code)}`);
+                const result = await stream.finish(
+                  failure === undefined
+                    ? {}
+                    : {
+                        status: 'aborted',
+                        text: `${stream.text}\n\n⚠️ ${failure}`.trim(),
+                      },
+                );
+                if (result.error !== undefined) {
+                  log(
+                    `[stream] finish failed ${result.error instanceof Error ? result.error.message : String(result.error)}`,
+                  );
+                }
+                if (result.messageId !== undefined) {
+                  replies += 1;
+                  // Same `[reply] sent` contract as the buffered path: scripts and
+                  // operators watch one line regardless of how the reply was made.
+                  log(
+                    `[reply] sent ${result.messageId} (streamed, tools=${String(stream.toolCalls.length)})`,
+                  );
+                }
+                if (result.messageId !== undefined && exitAfterReply) exitAfterReplyNow(session);
+                return;
+              }
+
+              // Legacy path: no streaming available (old server) — buffer stdout.
+              const output = outcome.text.trim();
               if (outcome.code !== 0 || output === '' || outcome.timedOut || outcome.truncated) {
                 log(`[exec] no reply code=${String(outcome.code)} stdout=${String(output.length)}B`);
                 return;
@@ -408,11 +507,8 @@ async function commandListen(args: ParsedArgs): Promise<void> {
                 log(`[exec] output ready bytes=${String(output.length)} auto-send=off`);
                 return;
               }
-              // message.send caps body at 4000 characters; keep the head and make
-              // the truncation explicit instead of losing the whole reply.
               const body =
                 output.length > 4000 ? `${output.slice(0, 3950)}\n…（输出过长，已截断）` : output;
-              if (body.length < output.length) log(`[exec] reply truncated to ${String(body.length)} chars`);
               await sendReply(channelId, body);
             });
             return;

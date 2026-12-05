@@ -577,6 +577,19 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 16,
+    name: 'message_tool_calls',
+    up: (db) => {
+      // Streaming assistant replies (Feishu-style tool timeline): the structured
+      // steps of one reply live next to the body, so `message.history` can
+      // rebuild the collapsed card after an F5 instead of losing the audit trail
+      // in the ephemeral stream frames. NULL for every ordinary chat message.
+      if (!hasColumn(db, 'messages', 'tool_calls_json')) {
+        db.exec('ALTER TABLE messages ADD COLUMN tool_calls_json TEXT');
+      }
+    },
+  },
 ];
 
 /** Highest migration version shipped by this build. */

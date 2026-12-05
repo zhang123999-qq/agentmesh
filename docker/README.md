@@ -71,9 +71,9 @@ docker compose -f docker/compose.yaml exec server \
 ```
 
 Migrations are idempotent: re-running the CLI on an already-migrated database
-reports `applied: []` (current schema is **v15**, so a v12 database picks up
-`refresh_tokens` (v13), `accounts.token_valid_after` (v14) and
-`invites.suggested_name` (v15)).
+reports `applied: []` (current schema is **v16**, so a v12 database picks up
+`refresh_tokens` (v13), `accounts.token_valid_after` (v14),
+`invites.suggested_name` (v15) and `messages.tool_calls_json` (v16)).
 
 ## Backup / restore
 
