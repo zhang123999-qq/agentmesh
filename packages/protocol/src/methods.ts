@@ -25,6 +25,8 @@ export const METHODS = {
     create: 'invite.create',
     list: 'invite.list',
     revoke: 'invite.revoke',
+    /** Admin-only physical cleanup for terminal (expired/exhausted/revoked) invites. */
+    delete: 'invite.delete',
     redeem: 'invite.redeem',
   },
   channel: {
@@ -96,6 +98,7 @@ export const METHOD_NAMES = [
   METHODS.invite.create,
   METHODS.invite.list,
   METHODS.invite.revoke,
+  METHODS.invite.delete,
   METHODS.invite.redeem,
   METHODS.channel.create,
   METHODS.channel.join,

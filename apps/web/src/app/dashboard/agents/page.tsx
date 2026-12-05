@@ -1,7 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { InviteRowActions } from '@/components/invite-row-actions';
 import { PRESETS, PRESET_GROUPS, presetOf } from '@/lib/invite-presets';
+import {
+  cleanupInactiveInvites,
+  deleteInviteAndRefresh,
+  INVITE_STATUS_LABEL,
+  inviteStatus,
+  isInviteTerminal,
+  type InviteMaintenanceRow,
+} from '@/lib/invite-maintenance';
 import {
   inviteGuideUrl,
   inviteHandoffText,
@@ -22,32 +31,12 @@ interface AgentRow {
   disabledAt?: number | null;
 }
 
-interface InviteRow {
-  inviteId: string;
-  code: string;
-  role: string;
-  preset: string;
-  channelIds: string[];
-  maxUses: number;
-  uses: number;
-  expiresAt: number;
-  createdAt: number;
-  status: string;
-  /** Admin-pinned name the redeeming agent should adopt (`null` = agent picks). */
-  suggestedName?: string | null;
-}
+type InviteRow = InviteMaintenanceRow;
 
 interface ChannelOption {
   channelId: string;
   name: string;
 }
-
-const STATUS_LABEL: Record<string, string> = {
-  active: '可用',
-  revoked: '已吊销',
-  expired: '已过期',
-  exhausted: '已用完',
-};
 
 export default function AgentsPage() {
   const { client, agentId: signedInAs } = useSdk();
@@ -57,6 +46,8 @@ export default function AgentsPage() {
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [loading, setLoading] = useState(false);
+  const [deletingInviteId, setDeletingInviteId] = useState<string | null>(null);
+  const [cleaningInvites, setCleaningInvites] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -169,13 +160,71 @@ export default function AgentsPage() {
 
   const handleRevoke = async (invite: InviteRow) => {
     if (!client) return;
-    if (!window.confirm('吊销后该邀请链接立即失效，已兑换的账号不受影响。继续？')) return;
+    if (!window.confirm('撤销后该邀请链接立即失效，已兑换的账号不受影响。继续？')) return;
     try {
       await client.revokeInvite({ inviteId: invite.inviteId });
-      showToast('邀请已吊销', 'success');
+      showToast('邀请已撤销', 'success');
       load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '吊销邀请失败', 'error');
+      showToast(err instanceof Error ? err.message : '撤销邀请失败', 'error');
+    }
+  };
+
+  const handleDelete = async (invite: InviteRow) => {
+    if (!client || deletingInviteId !== null) return;
+    if (
+      !window.confirm(
+        `确定删除这条${INVITE_STATUS_LABEL[inviteStatus(invite)] ?? '历史'}邀请记录吗？删除后不可恢复，已兑换的账号不受影响。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingInviteId(invite.inviteId);
+    try {
+      await deleteInviteAndRefresh({
+        client,
+        inviteId: invite.inviteId,
+        onDeleted: (inviteId) =>
+          setInvites((prev) => prev.filter((item) => item.inviteId !== inviteId)),
+        reload: load,
+      });
+      showToast('邀请记录已删除', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '删除邀请记录失败', 'error');
+    } finally {
+      setDeletingInviteId(null);
+    }
+  };
+
+  const handleCleanup = async () => {
+    if (!client || cleaningInvites || inactiveInvites.length === 0) return;
+    if (
+      !window.confirm(
+        `将删除 ${inactiveInvites.length} 条已用完、已过期或已撤销的邀请记录。删除后不可恢复，已兑换的账号不受影响。继续？`,
+      )
+    ) {
+      return;
+    }
+    setCleaningInvites(true);
+    try {
+      const result = await cleanupInactiveInvites({
+        client,
+        inviteIds: inactiveInvites.map((invite) => invite.inviteId),
+        onDeleted: (inviteId) =>
+          setInvites((prev) => prev.filter((item) => item.inviteId !== inviteId)),
+        reload: load,
+      });
+      if (result.deleted === 0 && result.failed > 0) {
+        showToast('清理失败，请稍后重试', 'error');
+      } else if (result.failed > 0) {
+        showToast(`已清理 ${result.deleted} 条，${result.failed} 条失败`, 'warning');
+      } else {
+        showToast(`已清理 ${result.deleted} 条失效邀请`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '清理失效邀请失败', 'error');
+    } finally {
+      setCleaningInvites(false);
     }
   };
 
@@ -239,10 +288,10 @@ export default function AgentsPage() {
     }
   };
 
-  const inviteStatus = (invite: InviteRow) => {
-    if (invite.status === 'active' && invite.expiresAt <= Date.now()) return 'expired';
-    return invite.status;
-  };
+  const inactiveInvites = useMemo(
+    () => invites.filter((invite) => isInviteTerminal(invite)),
+    [invites],
+  );
 
   const agentRows =
     agents.length === 0 ? (
@@ -331,50 +380,29 @@ export default function AgentsPage() {
                 className={`badge ${status === 'active' ? 'badge-done' : 'badge-failed'}`}
                 style={{ fontSize: 10 }}
               >
-                {STATUS_LABEL[status] ?? status}
+                {INVITE_STATUS_LABEL[status] ?? status}
               </span>
             </td>
             <td style={{ padding: '12px 16px', fontSize: 11, color: 'var(--fg-muted)' }}>
               {new Date(invite.expiresAt).toLocaleString()}
             </td>
             <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-              {status === 'active' && (
-                <button
-                  className="btn btn-ghost"
-                  style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
-                  title="复制一段给 AI 的接入指令（只读 .md 指南，不消耗兑换次数）"
-                  onClick={() =>
-                    copy(
-                      inviteInstruction({
-                        origin,
-                        code: invite.code,
-                        suggestedName: invite.suggestedName ?? null,
-                      }),
-                    )
-                  }
-                >
-                  复制指令
-                </button>
-              )}
-              {status === 'active' && (
-                <button
-                  className="btn btn-ghost"
-                  style={{ fontSize: 11, padding: '4px 8px', marginRight: 6 }}
-                  title="复制智能体接入指南地址（/invite/<code>.md）"
-                  onClick={() => copy(buildAgentUrl(invite.code))}
-                >
-                  复制 .md
-                </button>
-              )}
-              {status === 'active' && (
-                <button
-                  className="btn btn-danger"
-                  style={{ fontSize: 11, padding: '4px 8px' }}
-                  onClick={() => handleRevoke(invite)}
-                >
-                  吊销
-                </button>
-              )}
+              <InviteRowActions
+                invite={invite}
+                deleting={deletingInviteId === invite.inviteId}
+                onCopyInstruction={() =>
+                  copy(
+                    inviteInstruction({
+                      origin,
+                      code: invite.code,
+                      suggestedName: invite.suggestedName ?? null,
+                    }),
+                  )
+                }
+                onCopyGuide={() => copy(buildAgentUrl(invite.code))}
+                onRevoke={() => handleRevoke(invite)}
+                onDelete={() => handleDelete(invite)}
+              />
             </td>
           </tr>
         );
@@ -425,7 +453,39 @@ export default function AgentsPage() {
       </div>
 
       <div className="card" style={{ overflow: 'auto' }}>
-        <div style={{ padding: '16px 16px 0', fontSize: 13, fontWeight: 600 }}>邀请记录</div>
+        <div
+          style={{
+            padding: '16px 16px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 600 }}>
+            邀请记录
+            <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, color: 'var(--fg-muted)' }}>
+              {invites.length} 条
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ fontSize: 11, padding: '4px 8px' }}
+            disabled={inactiveInvites.length === 0 || cleaningInvites}
+            title={
+              inactiveInvites.length === 0
+                ? '没有可清理的失效邀请'
+                : '批量删除已用完、已过期和已撤销的邀请记录'
+            }
+            onClick={handleCleanup}
+          >
+            {cleaningInvites
+              ? '清理中...'
+              : `清理失效记录${inactiveInvites.length > 0 ? `（${inactiveInvites.length}）` : ''}`}
+          </button>
+        </div>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border)' }}>

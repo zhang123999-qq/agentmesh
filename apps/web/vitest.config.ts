@@ -10,6 +10,11 @@ import { defineConfig } from 'vitest/config';
  * `e2e/` (Playwright) and is run separately (`npm run test:e2e`).
  */
 export default defineConfig({
+  // Next keeps `jsx: preserve` for its compiler; Vitest's Oxc transform needs
+  // an explicit runtime when a unit test imports a client component.
+  oxc: {
+    jsx: { runtime: 'automatic' },
+  },
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],

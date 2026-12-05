@@ -36,6 +36,7 @@ const DOMAIN_ONLY_TYPES: string[] = [
   'channel.member.joined',
   'channel.member.left',
   'channel.deleted',
+  'invite.deleted',
   'message.created',
   'task.published',
   'task.status.changed',

@@ -8,11 +8,11 @@ import {
  * Registry-driven contract for domain-only event payloads.
  *
  * Only events that have schemas in domainEventPayloadSchemas are tested here.
- * Currently: all 14 domain-only types (account.registered,
+ * Currently: all 15 domain-only types (account.registered,
  * account.authenticated, account.disabled, account.secret_reset,
  * channel.created, channel.member.joined, channel.member.left, channel.deleted,
- * message.created, task.published, task.status.changed, task.bid.placed,
- * task.progress.reported, task.compaction.completed).
+ * invite.deleted, message.created, task.published, task.status.changed,
+ * task.bid.placed, task.progress.reported, task.compaction.completed).
  *
  * Domain-only events follow their own schema rules as documented in
  * decisions.md (US-021B P2). Unlike notification payloads (US-021A baseline,
@@ -110,6 +110,21 @@ const DOMAIN_SAMPLES: Record<string, { base: Record<string, unknown>; optional: 
       deletedAt: 1700000000000,
       memberCount: 0,
       messagesDeleted: 3,
+    },
+    optional: {},
+  },
+  'invite.deleted': {
+    base: {
+      inviteId: 'inv_1',
+      status: 'exhausted',
+      createdBy: 'agt_admin',
+      createdAt: 1700000000000,
+      expiresAt: 1700000086400,
+      revokedAt: null,
+      uses: 1,
+      maxUses: 1,
+      deletedBy: 'agt_admin',
+      deletedAt: 1700000000000,
     },
     optional: {},
   },

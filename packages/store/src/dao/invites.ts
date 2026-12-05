@@ -187,4 +187,17 @@ export class InvitesDao {
       .run(at, id);
     return result.changes > 0;
   }
+
+  /**
+   * Physically remove one invite scoped to its workspace.
+   *
+   * Callers must enforce the terminal-status guard first; this DAO deliberately
+   * stays a plain workspace-scoped delete so a cross-tenant id can never match.
+   */
+  delete(id: string, workspaceId: string = DEFAULT_WORKSPACE_ID): boolean {
+    const result = this.db
+      .prepare('DELETE FROM invites WHERE id = ? AND workspace_id = ?')
+      .run(id, workspaceId);
+    return result.changes > 0;
+  }
 }

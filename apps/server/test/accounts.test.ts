@@ -771,6 +771,7 @@ describe('HTTP transport wiring', () => {
       METHODS.event.list,
       // P1: one-shot invites register with a store-wired server.
       METHODS.invite.create,
+      METHODS.invite.delete,
       METHODS.invite.list,
       METHODS.invite.redeem,
       METHODS.invite.revoke,

@@ -30,6 +30,8 @@ import {
   type EventNotification,
   type InviteCreateParams,
   type InviteCreateResult,
+  type InviteDeleteParams,
+  type InviteDeleteResult,
   type InviteListParams,
   type InviteListResult,
   type InviteRedeemParams,
@@ -590,6 +592,14 @@ export class AgentMeshClient {
   /** Revoke an invite; idempotent (returns `revoked: false` when already dead). */
   revokeInvite(params: InviteRevokeParams): Promise<InviteRevokeResult> {
     return this.#request(METHODS.invite.revoke, params);
+  }
+
+  /**
+   * Physically delete a terminal invite (`expired` / `exhausted` / `revoked`).
+   * Active invites are rejected with `-32003 invite_still_active`; revoke first.
+   */
+  deleteInvite(params: InviteDeleteParams): Promise<InviteDeleteResult> {
+    return this.#request(METHODS.invite.delete, params);
   }
 
   /**

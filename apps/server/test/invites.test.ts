@@ -642,3 +642,151 @@ describe('invite.list / invite.revoke', () => {
     expect(second.revoked).toBe(false);
   });
 });
+
+describe('invite.delete', () => {
+  let h: Harness;
+  let admin: { agentId: string };
+
+  beforeEach(() => {
+    h = makeHarness();
+    admin = h.accounts.seedAdmin({ name: 'root' });
+  });
+
+  async function createInvite(params: Record<string, unknown> = {}): Promise<InviteView> {
+    const created = resultOf<{ invite: InviteView }>(
+      await h.call(METHODS.invite.create, { role: 'agent', ...params }, adminCtx(admin.agentId)),
+    );
+    return created.invite;
+  }
+
+  it('deletes an exhausted invite and writes an invite.deleted audit record', async () => {
+    const invite = await createInvite({ maxUses: 1 });
+    resultOf(await h.call(METHODS.invite.redeem, { code: invite.code, name: 'spent-agent' }));
+
+    const result = resultOf<{
+      deleted: boolean;
+      inviteId: string;
+      status: string;
+      deletedAt: number;
+      seq: number;
+    }>(
+      await h.call(METHODS.invite.delete, { inviteId: invite.inviteId }, adminCtx(admin.agentId)),
+    );
+
+    expect(result).toMatchObject({
+      deleted: true,
+      inviteId: invite.inviteId,
+      status: 'exhausted',
+      deletedAt: CLOCK,
+    });
+    expect(result.seq).toBeGreaterThan(0);
+    expect(h.invites.list()).toHaveLength(0);
+
+    const events = h.repos.events.list({ type: 'invite.deleted' });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      aggregateId: `invite:${invite.inviteId}`,
+      workspaceId: 'default',
+      payload: {
+        inviteId: invite.inviteId,
+        status: 'exhausted',
+        uses: 1,
+        maxUses: 1,
+        deletedBy: admin.agentId,
+        deletedAt: CLOCK,
+      },
+    });
+  });
+
+  it('deletes an expired invite', async () => {
+    const invite = await createInvite();
+    h.advance(25 * 60 * 60 * 1000);
+
+    const result = resultOf<{ status: string }>(
+      await h.call(METHODS.invite.delete, { inviteId: invite.inviteId }, adminCtx(admin.agentId)),
+    );
+    expect(result.status).toBe('expired');
+    expect(h.invites.list()).toHaveLength(0);
+    expect(
+      (h.repos.events.list({ type: 'invite.deleted' })[0]?.payload as { status: string }).status,
+    ).toBe('expired');
+  });
+
+  it('deletes a revoked invite', async () => {
+    const invite = await createInvite();
+    resultOf(
+      await h.call(METHODS.invite.revoke, { inviteId: invite.inviteId }, adminCtx(admin.agentId)),
+    );
+
+    const result = resultOf<{ status: string }>(
+      await h.call(METHODS.invite.delete, { inviteId: invite.inviteId }, adminCtx(admin.agentId)),
+    );
+    expect(result.status).toBe('revoked');
+    expect(h.invites.list()).toHaveLength(0);
+    expect(
+      (h.repos.events.list({ type: 'invite.deleted' })[0]?.payload as { status: string }).status,
+    ).toBe('revoked');
+  });
+
+  it('refuses to delete an active invite and keeps the row intact', async () => {
+    const invite = await createInvite();
+
+    const error = errorOf(
+      await h.call(METHODS.invite.delete, { inviteId: invite.inviteId }, adminCtx(admin.agentId)),
+    );
+
+    expect(error.code).toBe(JsonRpcErrorCode.InvalidState);
+    expect(error.data).toMatchObject({
+      reason: 'invite_still_active',
+      inviteId: invite.inviteId,
+      hint: 'call invite.revoke first',
+    });
+    expect(h.invites.list()).toHaveLength(1);
+    expect(h.repos.events.list({ type: 'invite.deleted' })).toHaveLength(0);
+  });
+
+  it('is restricted to the platform admin role, not workspace_admin', async () => {
+    const invite = await createInvite();
+
+    const error = errorOf(
+      await h.call(
+        METHODS.invite.delete,
+        { inviteId: invite.inviteId },
+        adminCtx('agt_tenant_admin', 'workspace_admin'),
+      ),
+    );
+
+    expect(error.code).toBe(JsonRpcErrorCode.Forbidden);
+    expect(h.invites.list()).toHaveLength(1);
+    expect(h.repos.events.list({ type: 'invite.deleted' })).toHaveLength(0);
+  });
+
+  it('returns NotFound for an unknown invite id', async () => {
+    const error = errorOf(
+      await h.call(METHODS.invite.delete, { inviteId: 'inv_missing' }, adminCtx(admin.agentId)),
+    );
+    expect(error.code).toBe(JsonRpcErrorCode.NotFound);
+  });
+
+  it('cannot delete an invite from another workspace', async () => {
+    const invite = await createInvite();
+
+    const error = errorOf(
+      await h.call(
+        METHODS.invite.delete,
+        { inviteId: invite.inviteId },
+        {
+          auth: {
+            agentId: admin.agentId,
+            role: 'admin',
+            workspaceId: 'other-workspace',
+          },
+        },
+      ),
+    );
+
+    expect(error.code).toBe(JsonRpcErrorCode.NotFound);
+    expect(h.invites.list()).toHaveLength(1);
+    expect(h.repos.events.list({ type: 'invite.deleted' })).toHaveLength(0);
+  });
+});

@@ -532,6 +532,30 @@ export const inviteRevokeParamsSchema = z.object({
 export type InviteRevokeParams = z.infer<typeof inviteRevokeParamsSchema>;
 
 /**
+ * Admin-only physical cleanup for a terminal invite.
+ *
+ * Only `expired`, `exhausted` and `revoked` rows may be removed; an `active`
+ * row is rejected with `-32003 invite_still_active` so an operator cannot
+ * accidentally break a link that is still redeemable. The server deletes the
+ * row and appends `invite.deleted` in one transaction.
+ */
+export const inviteDeleteParamsSchema = z.object({
+  inviteId: z.string().min(1).max(128),
+});
+export type InviteDeleteParams = z.infer<typeof inviteDeleteParamsSchema>;
+
+export const inviteDeleteResultSchema = z.object({
+  deleted: z.literal(true),
+  inviteId: z.string().min(1),
+  /** Terminal status captured immediately before the row was removed. */
+  status: z.enum(['expired', 'exhausted', 'revoked']),
+  deletedAt: z.number().int().nonnegative(),
+  /** `events.seq` of the `invite.deleted` audit record. */
+  seq: z.number().int().positive(),
+});
+export type InviteDeleteResult = z.infer<typeof inviteDeleteResultSchema>;
+
+/**
  * Anonymous redemption. `name` is the account name to create; the invite's
  * role/skills/channels are server-side decisions the client cannot widen.
  */

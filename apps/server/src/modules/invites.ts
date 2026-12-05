@@ -37,6 +37,7 @@ import {
   METHODS,
   ProtocolError,
   inviteCreateParamsSchema,
+  inviteDeleteParamsSchema,
   inviteListParamsSchema,
   inviteRedeemParamsSchema,
   inviteRevokeParamsSchema,
@@ -62,7 +63,7 @@ import { aggregateIdOf } from '@agentmesh/core';
 import type { Logger } from 'pino';
 
 import { generateAccountSecret, hashAccountSecret } from '../auth/credentials.js';
-import { WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
+import { ADMIN_ROLES, WORKSPACE_ADMIN_ROLES, requireRole } from '../auth/roles.js';
 import type { HandlerRegistry } from '../registry.js';
 import { RegistrationLimiter } from './accounts.js';
 
@@ -301,6 +302,79 @@ export class InvitesService {
   }
 
   /**
+   * Physically remove a terminal invite and preserve its audit trail.
+   *
+   * The status check, `DELETE` and `invite.deleted` append run under one
+   * `IMMEDIATE` transaction: if the audit write fails, the invite row comes
+   * back. An active invite is rejected instead of being silently revoked — a
+   * live link must be explicitly revoked first, so a cleanup click can never
+   * break a code that someone is about to redeem.
+   */
+  delete(
+    inviteId: string,
+    actor: { readonly agentId: string },
+    workspaceId: string = this.#workspaceId,
+  ): {
+    deleted: true;
+    inviteId: string;
+    status: Exclude<InviteStatus, 'active'>;
+    deletedAt: number;
+    seq: number;
+  } {
+    const now = this.#clock();
+    return withTransaction(this.#db, () => {
+      const invite = this.#invites.get(inviteId, workspaceId);
+      if (invite === undefined) {
+        throw new ProtocolError(JsonRpcErrorCode.NotFound, 'invite not found', {
+          inviteId,
+        });
+      }
+      const status = statusOf(invite, now);
+      if (status === 'active') {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidState,
+          'invite is still active; revoke it before deleting',
+          {
+            reason: 'invite_still_active',
+            inviteId,
+            hint: 'call invite.revoke first',
+          },
+        );
+      }
+      if (!this.#invites.delete(inviteId, workspaceId)) {
+        throw new ProtocolError(JsonRpcErrorCode.NotFound, 'invite not found', {
+          inviteId,
+        });
+      }
+      const event = this.#events.append({
+        aggregateId: `invite:${invite.id}`,
+        type: 'invite.deleted',
+        payload: {
+          inviteId: invite.id,
+          status,
+          createdBy: invite.createdBy,
+          createdAt: invite.createdAt,
+          expiresAt: invite.expiresAt,
+          revokedAt: invite.revokedAt,
+          uses: invite.uses,
+          maxUses: invite.maxUses,
+          deletedBy: actor.agentId,
+          deletedAt: now,
+        },
+        ts: now,
+        workspaceId,
+      });
+      return {
+        deleted: true as const,
+        inviteId: invite.id,
+        status,
+        deletedAt: now,
+        seq: event.seq,
+      };
+    });
+  }
+
+  /**
    * Anonymous redemption: create the account, join its channels and spend one
    * seat — all in one IMMEDIATE transaction.
    */
@@ -513,6 +587,32 @@ export function registerInviteModule(
       return { revoked, inviteId: parsed.data.inviteId };
     },
     { description: 'Revoke an invite (idempotent, admin only)' },
+  );
+
+  registry.registerHandler(
+    METHODS.invite.delete,
+    async (ctx, params) => {
+      // Platform-admin only: destructive cleanup is reserved for the platform
+      // operator, not tenant-level workspace admins.
+      const auth = requireRole(ctx, ADMIN_ROLES);
+      const parsed = inviteDeleteParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'invite.delete params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = service.delete(parsed.data.inviteId, auth, ctx.workspaceId);
+      options.logger?.info?.({
+        inviteId: result.inviteId,
+        status: result.status,
+        deletedBy: auth.agentId,
+        msg: 'invite.deleted',
+      });
+      return result;
+    },
+    { description: 'Delete a terminal invite and write an audit event (admin only)' },
   );
 
   registry.registerHandler(

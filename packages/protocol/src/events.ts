@@ -77,6 +77,12 @@ export const DOMAIN_ONLY_EVENT_TYPES = [
   'channel.member.left',
   /** Admin-only physical cleanup; the audit record outlives the channel row. */
   'channel.deleted',
+  /**
+   * Admin-only physical cleanup of a terminal invite. The invite row is gone,
+   * but this append-only audit record preserves who removed it and its last
+   * status/usage summary. Active invites cannot be deleted.
+   */
+  'invite.deleted',
   'message.created',
   'task.published',
   /**
@@ -395,6 +401,22 @@ export const channelDeletedPayloadSchema = z.object({
 });
 export type ChannelDeletedPayload = z.infer<typeof channelDeletedPayloadSchema>;
 
+/** Written by `invite.delete` (admin-only, terminal invites only). */
+export const inviteDeletedPayloadSchema = z.object({
+  inviteId: z.string().min(1),
+  /** Last lifecycle state before the row was physically removed. */
+  status: z.enum(['expired', 'exhausted', 'revoked']),
+  createdBy: z.string().min(1),
+  createdAt: z.number().int().nonnegative(),
+  expiresAt: z.number().int().nonnegative(),
+  revokedAt: z.number().int().nonnegative().nullable(),
+  uses: z.number().int().nonnegative(),
+  maxUses: z.number().int().nonnegative(),
+  deletedBy: z.string().min(1),
+  deletedAt: z.number().int().nonnegative(),
+});
+export type InviteDeletedPayload = z.infer<typeof inviteDeletedPayloadSchema>;
+
 /** Written by `message.send` (the audit twin of the `message.new` push). */
 export const messageCreatedPayloadSchema = z.object({
   messageId: z.string().min(1),
@@ -512,6 +534,7 @@ export const domainEventPayloadSchemas = {
   'channel.member.joined': channelMemberJoinedPayloadSchema,
   'channel.member.left': channelMemberLeftPayloadSchema,
   'channel.deleted': channelDeletedPayloadSchema,
+  'invite.deleted': inviteDeletedPayloadSchema,
   'message.created': messageCreatedPayloadSchema,
   'task.published': taskPublishedPayloadSchema,
   'task.status.changed': taskStatusChangedPayloadSchema,
@@ -660,6 +683,7 @@ export const domainEventNotificationSchema = z.discriminatedUnion('type', [
   eventNotificationOf('channel.member.joined', channelMemberJoinedPayloadSchema),
   eventNotificationOf('channel.member.left', channelMemberLeftPayloadSchema),
   eventNotificationOf('channel.deleted', channelDeletedPayloadSchema),
+  eventNotificationOf('invite.deleted', inviteDeletedPayloadSchema),
   eventNotificationOf('message.created', messageCreatedPayloadSchema),
   eventNotificationOf('task.published', taskPublishedPayloadSchema),
   eventNotificationOf('task.status.changed', taskStatusChangedPayloadSchema),
