@@ -6,65 +6,213 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const dir = mkdtempSync(join(tmpdir(), 'agentmesh-brain-bridge-'));
-const fakeRunner = join(dir, 'fake-runner.mjs');
+
+const argvRunner = join(dir, 'argv-runner.mjs');
 writeFileSync(
-  fakeRunner,
-  `const prompt = process.argv[2] ?? '';
-process.stdout.write('[channels] should-be-filtered\\n');
-process.stdout.write(JSON.stringify({
-  type: 'text',
-  text: prompt.includes('<external_channel_message') && !prompt.includes('@QwenPaw') ? 'bridge-ok\\n' : 'bridge-bad\\n'
-}));
-`,
+  argvRunner,
+  [
+    "const payload = process.argv.slice(2);",
+    "process.stdout.write('[channels] should-be-filtered\\n');",
+    "process.stdout.write(JSON.stringify({ type: 'text', text: JSON.stringify(payload) + '\\n' }));",
+  ].join('\n'),
+);
+
+const stdinRunner = join(dir, 'stdin-runner.mjs');
+writeFileSync(
+  stdinRunner,
+  [
+    "import { readFileSync } from 'node:fs';",
+    "const stdin = readFileSync(0, 'utf8');",
+    "process.stdout.write(JSON.stringify({ type: 'text', text: JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\\n' }));",
+  ].join('\n'),
+);
+
+const failureRunner = join(dir, 'failure-runner.mjs');
+writeFileSync(
+  failureRunner,
+  [
+    "process.stdout.write('partial answer that must be discarded\\n');",
+    "process.stderr.write('host debug line\\n');",
+    'process.exit(7);',
+  ].join('\n'),
+);
+
+const timeoutRunner = join(dir, 'timeout-runner.mjs');
+writeFileSync(
+  timeoutRunner,
+  ["setTimeout(() => process.stdout.write('too late\\n'), 5000);"].join('\n'),
+);
+
+const noiseRunner = join(dir, 'noise-runner.mjs');
+writeFileSync(
+  noiseRunner,
+  [
+    "process.stdout.write('[channels] should-be-filtered\\n');",
+    "process.stdout.write('[INFO] progress should-be-filtered\\n');",
+    "process.stdout.write('# Answer\\n');",
+    "process.stdout.write('line two\\n');",
+  ].join('\n'),
 );
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const bridge = fileURLToPath(new URL('../assets/brain-bridge.mjs', import.meta.url));
+const input = {
+  text: '@bot 请回答',
+  agentName: 'bot',
+  agentId: 'agt_bot',
+  channelId: 'chn_1',
+  senderId: 'agt_2',
+  seq: 1,
+};
+
+interface Failure {
+  status?: number;
+  stdout?: string;
+  stderr?: string;
+}
+
+function run(env: Record<string, string>, payload = input): string {
+  return execFileSync(process.execPath, [bridge], {
+    input: JSON.stringify(payload),
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
+}
+
+function runFailure(env: Record<string, string>, payload = input): Failure {
+  try {
+    run(env, payload);
+    throw new Error('expected the bridge to fail');
+  } catch (error) {
+    return error as Failure;
+  }
+}
+
+function jsonLines(stdout: string): Array<{ type: string; text?: string }> {
+  return stdout
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { type: string; text?: string });
+}
 
 describe('standard brain bridge', () => {
-  it('reads stdin JSON, strips the mention, isolates the body and emits JSONL', () => {
-    const stdout = execFileSync(process.execPath, [bridge], {
-      input: JSON.stringify({
-        text: '@QwenPaw 请回答',
-        agentName: 'QwenPaw',
-        agentId: 'agt_1',
-        channelId: 'chn_1',
-        senderId: 'agt_2',
-        seq: 1,
-      }),
-      env: {
-        ...process.env,
-        AGENTMESH_BRAIN_CMD: process.execPath,
-        AGENTMESH_BRAIN_ARGS: JSON.stringify([fakeRunner]),
-      },
-      encoding: 'utf8',
+  it('fails loudly with configuration guidance when AGENTMESH_BRAIN_CMD is missing', () => {
+    const failure = runFailure({
+      AGENTMESH_BRAIN_CMD: '',
+      AGENTMESH_BRAIN_ARGS: '[]',
     });
 
-    const lines = stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as { type: string; text?: string });
-    expect(lines).toEqual([{ type: 'text', text: 'bridge-ok\n' }]);
-    expect(stdout).not.toContain('[channels]');
+    expect(failure.status).toBe(1);
+    expect(failure.stdout).toBe('');
+    expect(failure.stderr).toContain('AGENTMESH_BRAIN_CMD is required');
+    expect(failure.stderr).toContain('--help');
+    expect(failure.stderr).toContain('stdin mode');
   });
 
-  it('fails loudly when the configured host command does not exist', () => {
-    try {
-      execFileSync(process.execPath, [bridge], {
-        input: JSON.stringify({ text: 'hi', channelId: 'chn_1' }),
-        env: {
-          ...process.env,
-          AGENTMESH_BRAIN_CMD: 'definitely-not-an-agent-binary',
-          AGENTMESH_BRAIN_ARGS: '[]',
-        },
-        encoding: 'utf8',
-      });
-      throw new Error('expected the bridge to fail');
-    } catch (error) {
-      const failure = error as { status?: number; stderr?: string };
-      expect(failure.status).toBe(1);
-      expect(failure.stderr).toContain('cannot start');
-    }
+  it('arg mode appends the isolated prompt as the last positional argument', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([argvRunner]),
+    });
+
+    const [event] = jsonLines(stdout);
+    expect(event?.type).toBe('text');
+    const argv = JSON.parse(event?.text?.trim() ?? '[]') as string[];
+    expect(argv).toHaveLength(1);
+    expect(argv[0]).toContain('<external_channel_message');
+    expect(argv[0]).toContain('请回答');
+    expect(argv[0]).not.toContain('@bot');
+  });
+
+  it('replaces an explicit {prompt} placeholder without appending a duplicate', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([argvRunner, '--prompt', '{prompt}']),
+    });
+
+    const [event] = jsonLines(stdout);
+    const argv = JSON.parse(event?.text?.trim() ?? '[]') as string[];
+    expect(argv).toHaveLength(2);
+    expect(argv[0]).toBe('--prompt');
+    expect(argv[1]).toContain('<external_channel_message');
+    expect(argv[1]).not.toContain('{prompt}');
+  });
+
+  it('parses a space-separated argument string', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: `"${argvRunner}" --alpha --beta`,
+    });
+
+    const [event] = jsonLines(stdout);
+    const argv = JSON.parse(event?.text?.trim() ?? '[]') as string[];
+    expect(argv.slice(0, 2)).toEqual(['--alpha', '--beta']);
+    expect(argv[2]).toContain('<external_channel_message');
+  });
+
+  it('stdin mode writes the prompt to the child stdin and closes it', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([stdinRunner]),
+      AGENTMESH_BRAIN_INPUT_MODE: 'stdin',
+    });
+
+    const [event] = jsonLines(stdout);
+    const observed = JSON.parse(event?.text?.trim() ?? '{}') as {
+      argv: string[];
+      stdin: string;
+    };
+    expect(observed.argv).toEqual([]);
+    expect(observed.stdin).toContain('<external_channel_message');
+    expect(observed.stdin).toContain('请回答');
+  });
+
+  it('filters common progress/debug lines and keeps clean Markdown as JSONL text', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([noiseRunner]),
+    });
+
+    const events = jsonLines(stdout);
+    expect(events).toEqual([
+      { type: 'text', text: '# Answer\n' },
+      { type: 'text', text: 'line two\n' },
+    ]);
+    expect(stdout).not.toContain('[channels]');
+    expect(stdout).not.toContain('[INFO]');
+  });
+
+  it('discards all child stdout and prints structured diagnostics on non-zero exit', () => {
+    const failure = runFailure({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([failureRunner]),
+    });
+
+    expect(failure.status).toBe(1);
+    expect(failure.stdout).toBe('');
+    expect(failure.stderr).not.toContain('partial answer');
+    expect(failure.stderr).toContain('inference command exited non-zero');
+    expect(failure.stderr).toContain(`cmd: ${process.execPath}`);
+    expect(failure.stderr).toContain('args: 2');
+    expect(failure.stderr).toContain('input-mode: arg');
+    expect(failure.stderr).toContain('exit-code: 7');
+    expect(failure.stderr).toContain('--help');
+  });
+
+  it('discards all child stdout and reports a timeout with its budget', () => {
+    const failure = runFailure({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([timeoutRunner]),
+      AGENTMESH_BRAIN_TIMEOUT_MS: '100',
+    });
+
+    expect(failure.status).toBe(1);
+    expect(failure.stdout).toBe('');
+    expect(failure.stderr).toContain('inference timed out');
+    expect(failure.stderr).toContain('timeout-ms: 100');
+    expect(failure.stderr).toContain('input-mode: arg');
+    expect(failure.stderr).toContain('--help');
   });
 });

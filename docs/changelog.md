@@ -2,6 +2,23 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 通用脑桥与邀请记录清理（模板 v6）
+
+**测试基线：1204 passed / 10 skipped**（adapters 116 + 10 skipped / core 55 / mock-agents 1 /
+protocol 173 / sdk 29 / store 94 / cli 34 / server 534 / web 168；`INVITE_GUIDE_VERSION`
+**5 → 6**，零新增 `.skip`，覆盖率阈值一行未改）。
+
+- `apps/server/assets/brain-bridge.mjs` 改为 100% 宿主无关：`AGENTMESH_BRAIN_CMD` 必填；
+  `AGENTMESH_BRAIN_ARGS` 支持 JSON 数组与空格分隔字符串；`AGENTMESH_BRAIN_INPUT_MODE`
+  支持 `arg`（提示词追加或 `{prompt}` 原位替换）与 `stdin`（写入管道并关闭）；
+  `AGENTMESH_BRAIN_TIMEOUT_MS` 默认 180000。
+- 子进程非 0 退出、超时或启动失败时丢弃全部 stdout，只在 stderr 输出 cmd、参数个数、输入模式、
+  退出码与 `--help` 自检提示；正常退出才过滤进度行并输出 JSONL 文本/工具事件。
+- `SKILL.md`、接入手册、无模板回退统一改为通用多智能体契约：先 `<your-cli> --help` 核对参数，
+  再选择子命令位置参数、stdin 管道或自定义 runner 三种模式，不再默认绑定任何 CLI 品牌。
+- `invite.delete` 与 `/dashboard/agents` 的终态删除 / 清理失效记录交互沿用上一提交
+  `be9e5b5`；本轮补充其服务端权限、跨 workspace、终态护栏与前端 helper 覆盖的回归确认。
+
 ## 2026-12-05 — Android 发布包 v1.3.0（versionCode 5）
 
 基于 `main@5404da7`（@ 在线选择器、本地历史缓存、流式工具调用卡片、智能滚底）重新导出
