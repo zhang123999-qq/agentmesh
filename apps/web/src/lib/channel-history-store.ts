@@ -51,6 +51,9 @@ export const DEFAULT_PAGE_SIZE = 100;
 /** Attempts for the first `message.history` while the handshake settles. */
 export const HISTORY_ATTEMPTS = 3;
 
+/** Upper bound for backfilling one seq hole (100 rows/page by default). */
+export const MAX_GAP_FILL_PAGES = 10;
+
 export interface ChannelHistorySnapshot {
   readonly messages: MessageView[];
   readonly loading: boolean;
@@ -97,6 +100,8 @@ export interface ChannelHistoryStoreOptions {
   readonly retryDelayMs?: number;
   /** Coalescing window for stream frames; 0 flushes synchronously (tests). */
   readonly liveFlushMs?: number;
+  /** Debounce before a detected seq hole is backfilled; tests pass 0. */
+  readonly gapFillDelayMs?: number;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -109,6 +114,7 @@ export class ChannelHistoryStore {
   readonly #attempts: number;
   readonly #retryDelayMs: number;
   readonly #liveFlushMs: number;
+  readonly #gapFillDelayMs: number;
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #listeners = new Set<() => void>();
 
@@ -120,6 +126,13 @@ export class ChannelHistoryStore {
   /** Authoritative live-stream list; `#snapshot.streams` is its flushed copy. */
   #streams: LiveStream[] = [];
   #liveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A seq hole waiting to be backfilled, plus the debounce timer. */
+  #gapBase: number | undefined;
+  #gapTarget = 0;
+  #gapTimer: ReturnType<typeof setTimeout> | null = null;
+  #fillingGap = false;
+  /** True once this store has seen its first `connected` frame. */
+  #sawConnected = false;
 
   constructor(options: ChannelHistoryStoreOptions) {
     this.#client = options.client;
@@ -130,6 +143,7 @@ export class ChannelHistoryStore {
     this.#attempts = options.attempts ?? HISTORY_ATTEMPTS;
     this.#retryDelayMs = options.retryDelayMs ?? 400;
     this.#liveFlushMs = Math.max(0, options.liveFlushMs ?? LIVE_FLUSH_MS);
+    this.#gapFillDelayMs = Math.max(0, options.gapFillDelayMs ?? 30);
     this.#onError = options.onError;
 
     const cached = this.#readCache();
@@ -155,11 +169,17 @@ export class ChannelHistoryStore {
     if (client === null || scope === null) return;
 
     if (this.#unsubscribers.length === 0) {
+      // If the store is created on an already-live socket, the next `connected`
+      // is a recovery, not the initial handshake.
+      if (client.state === 'connected') this.#sawConnected = true;
       this.#unsubscribers = [
-        client.on('message.new', (payload: MessageView) => {
-          if (this.#disposed || payload.channelId !== scope.channelId) return;
-          this.#apply((messages) => mergeMessages(messages, [payload]));
-        }),
+        // `message.new` is the fan-out frame with a `seq`; `message.created` is
+        // the domain/audit twin delivered to `system.subscribe(...,
+        // includeDomainEvents: true)` sessions. Both are idempotent by
+        // `messageId`/`seq`, so wiring both can never duplicate a bubble.
+        client.on('message.new', (payload: MessageView) => this.#receive(payload)),
+        client.on('message.created', (payload: MessageView) => this.#receive(payload)),
+        client.onConnection((event) => this.#onConnection(event.status)),
         // Streaming frames are transient (no seq, no replay): they only feed the
         // live bubble. The durable copy arrives as `message.new` after `finish`,
         // and `message.history` repairs anything missed while disconnected.
@@ -195,6 +215,10 @@ export class ChannelHistoryStore {
     for (const unsubscribe of this.#unsubscribers) unsubscribe();
     this.#unsubscribers = [];
     this.#clearLiveTimer();
+    if (this.#gapTimer !== null) {
+      clearTimeout(this.#gapTimer);
+      this.#gapTimer = null;
+    }
     this.#listeners.clear();
   }
 
@@ -348,6 +372,106 @@ export class ChannelHistoryStore {
   }
 
   /**
+   * Merge one live row and repair a seq hole before it can become permanent.
+   *
+   * The row is rendered immediately even when it is ahead of the page — waiting
+   * for the missing rows would make the newest message invisible. The hole is
+   * then fetched with `afterSeq` in the background.
+   */
+  #receive(payload: MessageView): void {
+    if (this.#disposed) return;
+    const scope = this.#scope;
+    if (scope === null || payload.channelId !== scope.channelId) return;
+
+    const previousNewest = this.#newestSeq() ?? 0;
+    const incoming = payload as MessageView;
+    this.#apply((messages) => {
+      if (incoming.seq === undefined) return mergeMessages(messages, [incoming]);
+      // A `message.created` twin has no seq; when the real `message.new` for the
+      // same row arrives, the seq-bearing copy must win its sort position.
+      const withoutSeqlessTwin = messages.filter(
+        (message) => message.messageId !== incoming.messageId || message.seq !== undefined,
+      );
+      return mergeMessages(withoutSeqlessTwin, [incoming]);
+    });
+
+    if (incoming.seq !== undefined && previousNewest > 0 && incoming.seq > previousNewest + 1) {
+      this.#gapBase =
+        this.#gapBase === undefined ? previousNewest : Math.min(this.#gapBase, previousNewest);
+      this.#gapTarget = Math.max(this.#gapTarget, incoming.seq);
+      this.#scheduleGapFill();
+    }
+  }
+
+  /**
+   * A reconnect can reopen a socket without remounting the page. The old store
+   * used to trust replay alone; if the server had already compacted the gap the
+   * newest rows were simply gone. Pull the newest page again on every recovery.
+   */
+  #onConnection(status: string): void {
+    if (this.#disposed) return;
+    if (status !== 'connected') return;
+    if (!this.#sawConnected) {
+      this.#sawConnected = true;
+      return;
+    }
+    void this.#loadLatest();
+  }
+
+  #scheduleGapFill(): void {
+    if (this.#disposed || this.#fillingGap || this.#gapTimer !== null) return;
+    this.#gapTimer = setTimeout(() => {
+      this.#gapTimer = null;
+      void this.#fillGap();
+    }, this.#gapFillDelayMs);
+  }
+
+  /**
+   * Fetch `afterSeq` until the known hole is covered (or one page proves the
+   * server has nothing newer). Bounded so a buggy peer cannot loop forever.
+   */
+  async #fillGap(): Promise<void> {
+    const client = this.#client;
+    const scope = this.#scope;
+    if (client === null || scope === null) return;
+    if (this.#disposed || this.#fillingGap) return;
+
+    const base = this.#gapBase;
+    const target = this.#gapTarget;
+    this.#gapBase = undefined;
+    this.#gapTarget = 0;
+    if (base === undefined) return;
+
+    this.#fillingGap = true;
+    this.#set({ loadingNewer: true });
+    let cursor = base;
+    try {
+      for (let page = 0; page < MAX_GAP_FILL_PAGES; page += 1) {
+        const result = await client.history({
+          channelId: scope.channelId,
+          afterSeq: cursor,
+          limit: this.#pageSize,
+        });
+        if (this.#disposed) return;
+        this.#apply((messages) => mergeMessages(messages, result.messages), {
+          channelTotal: result.channelTotal,
+          hasMoreAfter: result.hasMoreAfter,
+        });
+        const pageMax = maxSeqOf(result.messages);
+        if (pageMax === undefined || pageMax <= cursor) break;
+        cursor = pageMax;
+        if (cursor >= target || !result.hasMoreAfter || result.messages.length === 0) break;
+      }
+    } catch (error) {
+      this.#report(error);
+    } finally {
+      this.#fillingGap = false;
+      if (!this.#disposed) this.#set({ loadingNewer: false });
+      if (!this.#disposed && this.#gapBase !== undefined) this.#scheduleGapFill();
+    }
+  }
+
+  /**
    * Close a live stream: drop the bubble, merge the durable row (when the
    * server wrote one) and persist immediately — the refresh after `finish`
    * must show the collapsed card, tool steps included.
@@ -399,4 +523,14 @@ function lastSeqOfLocal(messages: MessageView[]): number {
     if (seq !== undefined && seq > last) last = seq;
   }
   return last;
+}
+
+function maxSeqOf(messages: MessageView[]): number | undefined {
+  let max: number | undefined;
+  for (const message of messages) {
+    const seq = message.seq;
+    if (seq === undefined) continue;
+    if (max === undefined || seq > max) max = seq;
+  }
+  return max;
 }

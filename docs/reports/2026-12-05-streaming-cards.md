@@ -75,7 +75,8 @@ ALTER TABLE messages ADD COLUMN tool_calls_json TEXT
 - `MarkdownLite`：未闭合代码围栏显示"生成中"而不是闪烁重排；流式末尾呼吸光标。
 - `channel-history-store`：订阅 4 类事件（`message.new` + 三条 stream），50ms 合并刷新；
   `finished` 按 `streamId` 原地替换为持久化消息。
-- 智能滚动：只有距底 `< 80px` 才跟随；用户上翻历史时绝不拽回。
+- 智能滚动：只有距底 `< 80px` 才跟随；用户上翻历史时绝不拽回（现已升级为 120px + 未读胶囊，
+  见 [2026-12-05-autoscroll.md](2026-12-05-autoscroll.md)）。
 - `message-cache`：写 `localStorage` 包 `try/catch`，`QuotaExceededError` 时先淘汰最旧频道缓存再重试，
   最后才裁到 50 条；F5 后正文与折叠卡片都在。
 

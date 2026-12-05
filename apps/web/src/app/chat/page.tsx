@@ -13,9 +13,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
 import { AssistantMessageBody, StreamingCard, hasToolCalls } from '@/components/assistant-message';
+import { NewMessagesPill } from '@/components/new-messages-pill';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
+import { useSmartScroll } from '@/lib/use-smart-scroll';
 import { useMentionDirectory } from '@/lib/use-mention-directory';
 import { isNativeShell } from '@/lib/native';
 import { BAKED_AGENT_ID, BAKED_SECRET, hasBakedLogin } from '@/lib/baked-login';
@@ -41,10 +43,7 @@ export default function ChatPage() {
   const [sending, setSending] = useState(false);
   const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
 
-  const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<MentionInputHandle | null>(null);
-  /** Auto-scroll only while the reader is already at the bottom. */
-  const stickToBottom = useRef(true);
   /** Scroll offset to restore after older messages are prepended. */
   const olderAnchor = useRef<number | null>(null);
   const activeChannel = channels.find((c) => c.channelId === activeId) ?? null;
@@ -166,24 +165,31 @@ export default function ChatPage() {
     window.localStorage.setItem(LAST_CHANNEL_KEY, activeId);
   }, [activeId]);
 
-  // Keep the last message *and* the live stream in view — but never yank the
-  // reader down while they are scrolling back through older pages.
+  const latestKey =
+    messages.length === 0
+      ? null
+      : (messages[messages.length - 1]?.seq ?? messages[messages.length - 1]?.messageId ?? null);
+  const smartScroll = useSmartScroll({
+    channelId: activeId,
+    messageCount: messages.length,
+    latestKey,
+  });
+
+  // Older pages are prepended by `loadOlder`; keep the reader's anchor instead
+  // of following the new tail (there is none). New tails are handled inside
+  // `useSmartScroll`, after the DOM has actually grown.
   useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
+    const el = smartScroll.containerRef.current;
     const anchor = olderAnchor.current;
-    if (anchor !== null) {
-      el.scrollTop = el.scrollHeight - anchor;
-      olderAnchor.current = null;
-      return;
-    }
-    if (stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, streams]);
+    if (el === null || anchor === null) return;
+    el.scrollTop = el.scrollHeight - anchor;
+    olderAnchor.current = null;
+  }, [messages, smartScroll.containerRef]);
 
   const onListScroll = () => {
-    const el = listRef.current;
+    smartScroll.onScroll();
+    const el = smartScroll.containerRef.current;
     if (!el) return;
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     // Scrolling up to the top pulls the previous page (the button above stays
     // as the keyboard/assistive fallback).
     if (el.scrollTop < 48 && hasMoreBefore && !loadingOlder) {
@@ -195,7 +201,6 @@ export default function ChatPage() {
   // ---- actions -----------------------------------------------------------
 
   const selectChannel = (channelId: string) => {
-    stickToBottom.current = true;
     setActiveId(channelId);
     try {
       window.localStorage.setItem(LAST_CHANNEL_KEY, channelId);
@@ -212,12 +217,15 @@ export default function ChatPage() {
       await client.sendMessage({ channelId: activeId, body });
       setDraft('');
       inputRef.current?.focus();
+      // Own message always wins over "I was reading history": jump to the tail
+      // now and keep following when the fan-out frame lands.
+      smartScroll.followLatest();
     } catch (err) {
       showToast(describeRpcError(err, '发送失败'), 'error');
     } finally {
       setSending(false);
     }
-  }, [client, activeId, draft, sending, showToast]);
+  }, [client, activeId, draft, sending, showToast, smartScroll.followLatest]);
 
   const logout = () => {
     disconnect();
@@ -293,7 +301,12 @@ export default function ChatPage() {
         )}
       </div>
 
-      <div className="chat-messages" ref={listRef} onScroll={onListScroll}>
+      <div className="chat-messages-wrap">
+        <div className="chat-messages" ref={smartScroll.containerRef} onScroll={onListScroll}>
+          <div
+            ref={smartScroll.contentRef}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 0 auto' }}
+          >
         {hasMoreBefore && messages.length > 0 && (
           <div style={{ textAlign: 'center', padding: '4px 0 8px' }}>
             <button
@@ -348,6 +361,9 @@ export default function ChatPage() {
             ))}
           </>
         )}
+          </div>
+        </div>
+        <NewMessagesPill count={smartScroll.unreadCount} onClick={smartScroll.scrollToLatest} />
       </div>
 
       <form

@@ -69,6 +69,7 @@ function fakeClient() {
   // events, so a global listener set would feed a `message.new` payload into
   // the stream reducers.
   const listeners = new Map<string, Set<(payload: MessageView) => void>>();
+  const connectionListeners = new Set<(event: { status: string }) => void>();
   const history = vi.fn();
   const client = {
     history,
@@ -81,15 +82,29 @@ function fakeClient() {
       set.add(handler);
       return () => set.delete(handler);
     }),
+    onConnection: vi.fn((handler: (event: { status: string }) => void) => {
+      connectionListeners.add(handler);
+      return () => connectionListeners.delete(handler);
+    }),
     emit: (payload: MessageView, event = 'message.new') => {
       for (const listener of Array.from(listeners.get(event) ?? [])) listener(payload);
+    },
+    emitConnection: (status: string) => {
+      for (const listener of Array.from(connectionListeners)) listener({ status });
     },
     listenerCount: (event?: string) =>
       event === undefined
         ? Array.from(listeners.values()).reduce((total, set) => total + set.size, 0)
         : (listeners.get(event)?.size ?? 0),
+    connectionCount: () => connectionListeners.size,
   };
-  return { client: client as unknown as AgentMeshClient, history, emit: client.emit, clientRaw: client };
+  return {
+    client: client as unknown as AgentMeshClient,
+    history,
+    emit: client.emit,
+    emitConnection: client.emitConnection,
+    clientRaw: client,
+  };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -216,6 +231,142 @@ describe('ChannelHistoryStore', () => {
     store.dispose();
   });
 
+  it('backfills a seq hole with afterSeq and keeps the newest row visible meanwhile', async () => {
+    const storage = fakeStorage();
+    const { client, history, emit } = fakeClient();
+    history
+      .mockResolvedValueOnce(page([message(1)]))
+      .mockResolvedValueOnce(page([message(2), message(3), message(4)]));
+    const store = new ChannelHistoryStore({
+      client,
+      scope,
+      ready: true,
+      storage,
+      gapFillDelayMs: 0,
+    });
+    store.start();
+    await flush();
+
+    emit(message(4));
+
+    // The live row is painted immediately; the hole is repaired in the
+    // background instead of waiting for a manual refresh.
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 4]);
+    await flush();
+    expect(history).toHaveBeenLastCalledWith({
+      channelId: 'chan-1',
+      afterSeq: 1,
+      limit: DEFAULT_PAGE_SIZE,
+    });
+
+    await flush();
+
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(store.getSnapshot().lastSeq).toBe(4);
+    expect(readChannelCache(storage, scope)?.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    store.dispose();
+  });
+
+  it('pages through a large hole instead of stopping at the first chunk', async () => {
+    const storage = fakeStorage();
+    const { client, history, emit } = fakeClient();
+    history
+      .mockResolvedValueOnce(page([message(1)]))
+      .mockResolvedValueOnce(page([message(2), message(3)], { hasMoreAfter: true }))
+      .mockResolvedValueOnce(page([message(4), message(5)], { hasMoreAfter: false }));
+    const store = new ChannelHistoryStore({
+      client,
+      scope,
+      ready: true,
+      storage,
+      gapFillDelayMs: 0,
+      pageSize: 2,
+    });
+    store.start();
+    await flush();
+
+    emit(message(5));
+    await flush();
+    await flush();
+    await flush();
+
+    expect(history).toHaveBeenNthCalledWith(2, {
+      channelId: 'chan-1',
+      afterSeq: 1,
+      limit: 2,
+    });
+    expect(history).toHaveBeenNthCalledWith(3, {
+      channelId: 'chan-1',
+      afterSeq: 3,
+      limit: 2,
+    });
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5]);
+    store.dispose();
+  });
+
+  it('does not call history for a contiguous live row', async () => {
+    const storage = fakeStorage();
+    const { client, history, emit } = fakeClient();
+    history.mockResolvedValue(page([message(1)]));
+    const store = new ChannelHistoryStore({
+      client,
+      scope,
+      ready: true,
+      storage,
+      gapFillDelayMs: 0,
+    });
+    store.start();
+    await flush();
+
+    emit(message(2));
+    await flush();
+    await flush();
+
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2]);
+    store.dispose();
+  });
+
+  it('accepts the message.created twin and lets the seq-bearing copy replace it', async () => {
+    const storage = fakeStorage();
+    const { client, history, emit } = fakeClient();
+    history.mockResolvedValue(page([message(1)]));
+    const store = new ChannelHistoryStore({ client, scope, ready: true, storage });
+    store.start();
+    await flush();
+
+    const twin = { ...message(2), seq: undefined };
+    emit(twin, 'message.created');
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, undefined]);
+
+    emit(message(2), 'message.new');
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(store.getSnapshot().messages).toHaveLength(2);
+    store.dispose();
+  });
+
+  it('re-pulls the newest page when an existing store reconnects', async () => {
+    const storage = fakeStorage();
+    const { client, history, emitConnection } = fakeClient();
+    history.mockResolvedValueOnce(page([message(1)]));
+    history.mockResolvedValueOnce(page([message(1), message(2), message(3)]));
+    const store = new ChannelHistoryStore({ client, scope, ready: true, storage });
+    store.start();
+    await flush();
+
+    // The first `connected` is the handshake the store was created for.
+    emitConnection('connected');
+    await flush();
+    expect(history).toHaveBeenCalledTimes(1);
+
+    // A later recovery (socket dropped and came back) must not rely on replay.
+    emitConnection('connected');
+    await flush();
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+    store.dispose();
+  });
+
   it('pages backwards with beforeSeq and forwards with afterSeq', async () => {
     const storage = fakeStorage();
     const { client, history } = fakeClient();
@@ -255,10 +406,13 @@ describe('ChannelHistoryStore', () => {
     store.start();
     await flush();
 
-    // One `message.new` subscription plus the three transient stream frames.
-    expect(clientRaw.listenerCount()).toBe(4);
+    // `message.new` + `message.created` + three transient stream frames, plus
+    // one connection listener for reconnect catch-up.
+    expect(clientRaw.listenerCount()).toBe(5);
+    expect(clientRaw.connectionCount()).toBe(1);
     store.dispose();
     expect(clientRaw.listenerCount()).toBe(0);
+    expect(clientRaw.connectionCount()).toBe(0);
 
     emit(message(2));
     expect(store.getSnapshot().messages.map((m) => m.seq)).toEqual([1]);

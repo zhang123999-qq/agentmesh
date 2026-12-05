@@ -259,6 +259,7 @@ function fakeClient() {
     emit: (event: string, payload: unknown) => {
       for (const handler of Array.from(handlers.get(event) ?? [])) handler(payload);
     },
+    onConnection: () => () => {},
     listenerCount: (event: string) => handlers.get(event)?.size ?? 0,
   };
   return client;

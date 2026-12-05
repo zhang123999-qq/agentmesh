@@ -215,6 +215,55 @@ label {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Wrapper exists so the unread pill can float above the composer without
+   scrolling with the message list. */
+.chat-messages-wrap,
+.messages-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.new-messages-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #06231f;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  animation: unread-pill-in 160ms ease-out;
+}
+
+.new-messages-pill:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+@keyframes unread-pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
 .chat-row {
   display: flex;
   flex-direction: column;

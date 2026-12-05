@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MentionInput, type MentionInputHandle } from '@/components/mention-input';
 import { AssistantMessageBody, StreamingCard, hasToolCalls } from '@/components/assistant-message';
+import { NewMessagesPill } from '@/components/new-messages-pill';
 import { useSdk } from '@/lib/sdk-provider';
 import { useToast } from '@/lib/toast';
 import { useChannelHistory } from '@/lib/use-channel-history';
+import { useSmartScroll } from '@/lib/use-smart-scroll';
 import { useMentionDirectory } from '@/lib/use-mention-directory';
 import { dropChannelCache } from '@/lib/message-cache';
 import { loadSession, sessionWorkspaceId } from '@/lib/session';
@@ -30,9 +32,6 @@ export default function ChannelsPage() {
   const [creating, setCreating] = useState(false);
   const { accounts, onlineAgentIds } = useMentionDirectory(client, sessionReady);
   const messageInputRef = useRef<MentionInputHandle | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  /** Follow the stream only while the reader is parked at the bottom. */
-  const stickToBottom = useRef(true);
 
   const selectedChannel = channels.find((c) => c.channelId === selectedId) ?? null;
   const workspaceId = useMemo(() => sessionWorkspaceId(loadSession()), [agentId]);
@@ -108,17 +107,18 @@ export default function ChannelsPage() {
     onError: (error) => showToast(describeRpcError(error, '加载历史失败'), 'error'),
   });
 
-  // Streaming text changes ~20 times a second; follow it only when the user has
-  // not scrolled away. `80px` matches the mobile surface and the spec.
-  useEffect(() => {
-    const el = listRef.current;
-    if (el !== null && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, streams]);
+  const latestKey =
+    messages.length === 0
+      ? null
+      : (messages[messages.length - 1]?.seq ?? messages[messages.length - 1]?.messageId ?? null);
+  const smartScroll = useSmartScroll({
+    channelId: selectedId,
+    messageCount: messages.length,
+    latestKey,
+  });
 
   const onListScroll = () => {
-    const el = listRef.current;
-    if (el === null) return;
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    smartScroll.onScroll();
   };
 
   const handleCreateChannel = async (e: React.FormEvent) => {
@@ -185,7 +185,8 @@ export default function ChannelsPage() {
       setNewMessage('');
       messageInputRef.current?.focus();
       showToast('发送成功', 'success');
-      // Message will appear via real-time subscription
+      // Own send always returns the reader to the newest line.
+      smartScroll.followLatest();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '发送失败', 'error');
     } finally {
@@ -322,12 +323,17 @@ export default function ChannelsPage() {
               )}
 
               {/* Messages list */}
-              <div
-                ref={listRef}
-                onScroll={onListScroll}
-                style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px' }}
-                className="scrollbar-thin"
-              >
+              <div className="messages-scroll-wrap">
+                <div
+                  ref={smartScroll.containerRef}
+                  onScroll={onListScroll}
+                  style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px' }}
+                  className="scrollbar-thin"
+                >
+                  <div
+                    ref={smartScroll.contentRef}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: '100%' }}
+                  >
                 {messages.length === 0 && streams.length === 0 ? (
                   <div className="empty-state" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <p>{loading ? '加载中...' : '暂无消息'}</p>
@@ -373,6 +379,12 @@ export default function ChannelsPage() {
                     ))}
                   </div>
                 )}
+                </div>
+                </div>
+                <NewMessagesPill
+                  count={smartScroll.unreadCount}
+                  onClick={smartScroll.scrollToLatest}
+                />
               </div>
 
               {/* Load more after / Send */}
