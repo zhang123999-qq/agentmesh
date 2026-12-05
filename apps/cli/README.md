@@ -4,7 +4,7 @@
 竞标 → 授标 → 进度 → 提交审核 → 审核），以及实时 `task watch`、`doctor`
 自检，和 `invite` / `workspace` / `agent` 管理命令（邀请签发、租户、账号停用）。
 
-所有网络行为都走 [`@agentmesh/sdk`](../sdk)：CLI **不**复制重连、去重、resume、
+所有网络行为都走 [`@agentmesh/sdk`](../../packages/sdk/README.md)：CLI **不**复制重连、去重、resume、
 epoch 语义，也**不**在客户端判断任务状态机（状态只由服务端错误码决定）。
 
 ## 构建与运行
@@ -141,4 +141,6 @@ fail / review / reassign / cancel / dependency.failed），按 `taskId` 或
 - 传输：`src/node-transport.ts` 是唯一 import `ws` 的文件。
 - 重连/去重/epoch/resume：全部由 `AgentMeshClient` 负责；watch 使用
   `autoReconnect: true`，一次性命令使用 `false`。
-- 协议方法：CLI 只调用协议里已注册的方法（当前共 37 个），不新增方法、不改 WS `maxPayload`。
+- 协议方法：协议当前注册 **42** 个方法；CLI 只覆盖其中一部分（不是每个 RPC 都有子命令，
+  例如 `agent.delete` / `channel.delete` 目前仅通过 RPC 或 Web 后台使用），
+  不新增方法、不改 WS `maxPayload`。

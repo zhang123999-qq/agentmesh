@@ -153,7 +153,7 @@ docs                本目录
   全局 `seq` 去重、`gap_too_large` 自动/严格两模式、`resyncChannelHistory`。
 - 类型：参数尽量来自 `@agentmesh/protocol/params.ts`；响应视图在 SDK 内定义
   （协议暂无响应 schema）。
-- 覆盖 **34** 个已注册 RPC；无未实现项。
+- 覆盖 **42** 个已注册 RPC；无未实现项。
 - Web（US-019）与 CLI（US-016）必须复用该传输层，不得自建第二套续传。
 
 ## Adapters（US-015）
@@ -195,7 +195,7 @@ docs                本目录
 - `GET /metrics`：Prometheus 文本格式，内置零依赖 `MetricsRegistry`。
   `METRICS_ENABLED=false` 关闭（返回 404）。**仅内网/反代 ACL 可达**。
 - 指标清单（label 只用低基数键，无 taskId/agentId/workspaceId）：
-  - `agentmesh_rpc_requests_total{method,code}`（counter；method 34、code 为错误码或 `ok`）；
+  - `agentmesh_rpc_requests_total{method,code}`（counter；method 42、code 为错误码或 `ok`）；
   - `agentmesh_rpc_duration_ms`（histogram，固定 ms 桶，`{method}`）；
   - `agentmesh_ws_sessions`（gauge，活跃 socket）；
   - `agentmesh_hashchain_status{status}`（gauge，ok/mismatch/unchecked）；
@@ -257,8 +257,10 @@ adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
 schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮换水位线 `token_valid_after`、
 v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **42/42**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
-覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；当前行覆盖约 90%
-（server 89.8%、web 95.67%，按包明细见 [status.md](status.md)）。
+覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；2026-12-05 实测
+**8/9 包通过**（server 行 89.75% / functions 89.82%，web 95.72% / 92.85%）；
+`@agentmesh/store` 行 88.95% / branches 84.46% 达标，但 **functions 90% 低于 91% 门槛 1pp**，
+coverage job 会失败。按包明细见 [status.md](status.md)。
 
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。

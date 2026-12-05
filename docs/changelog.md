@@ -2,6 +2,34 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-05 — 全仓文档对齐（RPC 42 / 1223 基线）
+
+只改文档，不改代码、测试或阈值。把根 README、文档索引、各包 README、安全/运维/决策文档
+统一到 `33392f9` 的代码事实：**1223 passed / 10 skipped**、RPC **42/42**、
+domain-only **16**、schema **v16**、`INVITE_GUIDE_VERSION` **6**。
+
+- 根 README：1177 → 1223（web 160 → 180）、SDK 40 → 42、server RPC 40/40 → 42/42；
+  补 `agent.delete` / `channel.delete({ force: true })` / `invite.delete` 与后台三类清理。
+- `docs/README.md`：1125 → 1223，逐包测试数改为 116 / 55 / 1 / 174 / 29 / 94 / 34 / 540 / 180；
+  RPC 37/37 → 42/42，补 `task.claim`、`event.list`、`invite.delete`、`agent.delete`、强制频道删除。
+- `docs/architecture.md`：SDK 覆盖 34 → 42。
+- `packages/sdk/README.md`：37 → 42 个方法，补 `deleteAgent` / `deleteInvite` / `deleteChannel` /
+  `claim` / `listEvents`。
+- `packages/store/README.md`：补 `deleteAllForAgent` / `firstId` / `deleteByChannel` /
+  `deleteByAgent` / `clearAssigneeForAgent` / `InvitesDao.delete` 与默认频道判定。
+- `apps/server/README.md`：补 `channel.delete`、`agent.delete`、`invite.*` 与
+  `account_not_found` 守卫。
+- `apps/cli/README.md`：37 → 42，并说明 CLI 只覆盖部分方法（没有 `agent delete` 子命令）。
+- `docs/security.md` / `operations.md` / `decisions.md`：补物理删除边界、审计事件、强制频道
+  删除、默认最旧频道规则、删除后 JWT 立即失效与运维核对 SQL。
+- `docs/proposal-agent-invites.md`：后记 1125 / 34/34 → 1223 / 42/42，补 `invite.delete`。
+- 新增 [reports/2026-12-05-admin-cleanup.md](reports/2026-12-05-admin-cleanup.md)。
+- 实测说明：`npm run coverage` 为 **8/9 包通过**；`@agentmesh/store` functions 90% 低于 91%
+  门槛 1pp，coverage job 当前会失败，文档已如实记录，未改阈值。
+- 不纳入提交：`docs/reports/2026-12-05-final-production-signoff.md`、
+  `2026-12-05-production-e2e-acceptance.md`、`2026-12-05-production-full-acceptance.md`
+  及 `reports/assets/2026-12-05-*` 生产验签资料（untracked）。
+
 ## 2026-12-05 — 管理后台三类资源清理（RPC 42 / domain 16）
 
 **测试基线：1223 passed / 10 skipped**（adapters 116 + 10 skipped / core 55 / mock-agents 1 /
@@ -13,7 +41,7 @@ protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 180；`INVITE_GUIDE
   （`-32003 / cannot_delete_self`）；仅允许删除已停用账号
   （`-32003 / agent_not_disabled`，提示先 `agent.disable`）；跨 workspace 返回
   `-32004`。同一事务清理 `channel_members`、`refresh_tokens`、未完成任务
-  （`draft/open/bidding/awarded/in_progress/review`）的 `assignee`，物理删除 `agents`
+  （`draft/open/bidding/awarded/in_progress/review`）的 `assignee`，物理删除 `accounts`
   行，保留历史消息与既有事件，并追加 `agent.deleted` 审计事件。生产 `accountGuard`
   同步改为「账号不存在即拒绝」，因此删除后未过期的 access JWT 也不再可用。
 - `agent.deleted` 加入 domain-only 事件（15 → 16），payload 为

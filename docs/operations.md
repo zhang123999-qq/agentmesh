@@ -26,10 +26,13 @@ DB_PATH=data/agentmesh.db \
 
 `seed:admin` 没有 reset 模式。可选：
 
-1. 直接清空该账号的 `secret_hash`，重新用 `seed:admin` 同名创建会被拒绝——
-   需要先删除/重命名旧行；
-2. 手动删除该账号行（确认没有 task 引用）后重新 seed；
+1. 先用 `agent.resetSecret` 重置该账号密钥（若还能以另一个 admin 登录）；
+2. 若账号已无法使用且确定要放弃：先 `agent.disable`，再 `agent.delete` 物理删除，
+   然后重新 `seed:admin` 同名创建；`agent.delete` 会清空未完成任务归属，但保留历史消息；
 3. 不要临时打开 `ALLOW_ADMIN_SELF_REGISTER` 作为恢复捷径。
+
+> `agent.delete` 仅能删**已停用**且非当前登录的账号；平台 admin 也不能删除自己。
+> 删除前先备份数据库，审计事件 `agent.deleted` 不保存被删行内容。
 
 ## 管理员轮换 / 停用账号
 
@@ -38,6 +41,35 @@ DB_PATH=data/agentmesh.db \
   拒绝新登录与 token 续期、拒绝旧 token 的每个请求、追加 `account.disabled` 审计事件。
 - 不能停用自己；平台 admin 只能由另一个平台 admin 停用；没有"最后一个 admin"保护，
   停旧号前先验证新号能登录。
+
+## 管理后台清理（账号 / 频道 / 邀请）
+
+入口都在 Web 后台，均有二次确认；对应 RPC 也可直接调用。删除前**先备份**，三类操作均不可恢复，
+审计事件只记录操作者与资源标识，不保存被删行/消息正文。
+
+- **已停用账号**：`/dashboard/agents` 的「删除」或 `agent.delete({ agentId })`。
+  只能删已停用、非当前登录账号；同一事务清理频道成员、refresh token、未完成任务
+  `assignee`，删除账号行并写 `agent.deleted`。删完该账号的未过期 access JWT 会因
+  `accountGuard` 的 `account_not_found` 立即失效。
+- **临时频道**：`/dashboard/channels` 的「删除」或
+  `channel.delete({ channelId, force: true })`。默认主频道是工作区**最旧**频道
+  （`created_at ASC, id ASC`），始终受保护；强制删除会清空该频道全部成员与消息，
+  并写 `channel.deleted`（含实际 `memberCount` / `messagesDeleted`）。
+- **失效邀请**：`/dashboard/agents` 邀请区单删或「一键清理失效记录」；
+  `invite.delete({ inviteId })` 只接受 `exhausted` / `expired` / `revoked`，
+  有效邀请需先 `invite.revoke`，删除写 `invite.deleted`。
+
+核对清理结果：
+
+```bash
+# 账号是否还在（应无输出）
+sqlite3 data/agentmesh.db "select id,name,disabled_at from accounts where id='agt_xxx';"
+# 审计事件（按时间倒序）
+sqlite3 data/agentmesh.db "select seq,type,ts from events where type in ('agent.deleted','channel.deleted','invite.deleted') order by seq desc limit 20;"
+```
+
+> 默认频道判定没有持久 `is_default` 字段；如果部署时第一个频道就是临时频道，它会被当成
+> 主频道保护，无法通过 API 强制删除，只能改库或调整部署顺序。这是已知边界。
 
 ## JWT_SECRET 轮换
 

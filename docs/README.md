@@ -24,6 +24,7 @@
 | [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md) | 串行队列 + 幂等去重 + 中文紧贴 `@`：14 单测、双消息 E2E、门禁 |
 | [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md) | 全仓文档对齐：基线/schema/RPC 计数校准清单与校验方法 |
 | [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md) | 流式 AI 卡片：协议 1.1 / v16、瞬时帧通道、CLI JSONL 桥、真浏览器验收与门禁 |
+| [reports/2026-12-05-admin-cleanup.md](reports/2026-12-05-admin-cleanup.md) | 管理后台三类清理：`agent.delete` / 强制频道删除 / 终态邀请删除、审计事件与诚实边界 |
 
 操作手册与模板：
 
@@ -45,13 +46,17 @@
 - [apps/server/README.md](../apps/server/README.md)
 - [apps/cli/README.md](../apps/cli/README.md)
 
-当前基线（2026-12-05）：**1125 个测试全绿**（adapters 116 / core 55 / mock-agents 1 /
-protocol 169 / sdk 28 / store 91 / cli 34 / server 488 / web 143）；
-adapters 有 10 条历史 `skip`（真实 Docker/网络依赖，非本轮新增）。
+当前基线（2026-12-05）：**1223 个测试通过 / 10 条历史 skip**（adapters 116 / core 55 / mock-agents 1 /
+protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 180）；
+adapters 的 10 条 skip 是真实 Docker/网络依赖，非本轮新增。
 schema **v16**（`messages.tool_calls_json`；v15 为 `invites.suggested_name`，v14 为 `token_valid_after`），
-RPC **37/37**（新增 `message.stream.start/delta/finish`；含 `invite.*` 4 个、
-`agent.disable` / `agent.refresh` / `agent.resetSecret`、`presence.list`）。
+RPC **42/42**（含 `message.stream.start/delta/finish`、`task.claim`、`event.list`、
+`invite.*` 5 个、`agent.disable` / `agent.delete` / `agent.refresh` / `agent.resetSecret`、
+`presence.list`、`channel.delete` 的 `force` 语义）。domain-only 事件 **16** 个
+（新增 `agent.deleted`）。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
+覆盖率：2026-12-05 实测 **8/9 包通过**；`@agentmesh/store` 行 88.95% / branches 84.46% 达标，
+但 functions 90% 低于 91% 门槛 1pp，`coverage (required)` 当前会失败。本轮未改阈值。
 
 > 权威 `prd.json` 与提交链位于 qwenpaw 容器工作区；本地副本仓库是独立初始化的 git 历史，
 > 不能与容器仓库直接比 `git log`，只能按文件内容 hash 溯源（见 status.md「溯源说明」）。

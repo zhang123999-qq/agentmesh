@@ -16,10 +16,13 @@
 sdk 29 / store 94 / cli 34 / server 540 / web 180）。adapters 另有 10 条历史 skip
 （真实 Docker/网络依赖，非本轮新增）。RPC **42/42**。schema 版本：**v16**。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 0 vulnerabilities。
+覆盖率（2026-12-05 实测）：**8/9 包通过**；`@agentmesh/store` 行 88.95% / branches 84.46% 达标，
+但 functions **90% < 91%** 门槛（−1pp），`coverage (required)` 当前会失败；本轮未改阈值。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
 [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md)；
 `listen --exec` 串行队列见 [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md)；
+管理后台三类清理见 [reports/2026-12-05-admin-cleanup.md](reports/2026-12-05-admin-cleanup.md)；
 文档口径校准清单见 [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md)。
 
 ### 2026-12-04 存量（仍有效）
@@ -249,7 +252,7 @@ US-014 的关键语义：
   `strict` = 只回调、由调用方 `resync()`。`resyncChannelHistory()` 按
   `message.history` 循环拉取并按 seq 去重。
 - `sendRaw` 提供原样发送逃生舱，**不保证类型、不参与去重**。
-- 类型化方法覆盖当前 **32** 个已注册 RPC（全部，含 US-021D `agent.revokeToken` 与 v13 `agent.refresh`）；无未实现项。
+- 类型化方法覆盖当前 **42** 个已注册 RPC（全部，含 `agent.delete` / `invite.delete` / `channel.delete` / `task.claim` / `event.list`）；无未实现项。
 - `message.history` 的 `total` 已重命名为 **`channelTotal`**（频道消息总数，
   不是本页条数）；`message.history` / `task.bid` / `task.award` 参数 schema 已补进
   `packages/protocol/src/params.ts`。
@@ -310,6 +313,7 @@ US-018 的关键语义：
 | **覆盖率盲区（6 个高风险文件）** | **已补齐（2026-11-27）** | transport 0→100、errors 41.66→100、framing 68.57→100、system 72.72→100、CLI workspace 0→100、backup 76→94；每文件均做故障注入自检。补测中发现 `system.subscribe` 接线未生效（独立 fix `450b4f6`） |
 | `system.subscribe` 订阅接线 | **已修复（2026-11-27）** | `ctx.session` 从未传递导致 domain 事件订阅不生效；dispatcher/gateway 已接通并补正向集成测试 |
 | 覆盖率门槛未设（当前 advisory） | **已解决（2026-11-30）** | 连续两周 CI 基线稳定后按包设置"基线 −5pp"下限，已转 required；当前基线 ~88% | 按包设置阈值（−5pp），CI job-coverage 转 required，`coverage-exception` label 可放行 |
+| **store functions 覆盖率跌破门槛（2026-12-05）** | **待补测** | `@agentmesh/store` functions 90% < 91% 门槛 1pp（行 88.95% / branches 84.46% 均达标），`coverage (required)` 会失败；新增的 `firstId` / `deleteByAgent` / `deleteAllForAgent` / `clearAssigneeForAgent` 等 DAO 入口未被 store 单测覆盖，暂未改阈值 |
 | ~~CLI/Web 为空~~ | **已解决（US-016/019）** | `agentmesh` CLI 与 Next.js 后台均落地；Web 自 2026-12-03 起为静态导出（`out/`），供 Caddy 之外的静态服务器与 Android 壳复用 |
 
 ## 下一步

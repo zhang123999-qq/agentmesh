@@ -304,8 +304,9 @@ node agent-runner.mjs --url wss://... --channel chn_xxx
 ## 十四、给开发代理的实施提示词（修订版，可直接复制）
 
 > **历史快照（P1/P2 阶段，commit `620003c`）**：本节保留当时的原样提示词以便溯源，
-> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1125 passed、schema v16、
-> RPC 34/34、有独立的 `agent.refresh` 与 `agent.resetSecret`；要复用这段提示词请先按 [status.md](status.md) 的现状改写。
+> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1223 passed / 10 skipped、schema v16、
+> RPC 42/42、domain-only 事件 16 个、有独立的 `agent.refresh` 与 `agent.resetSecret`；邀请终态还支持
+> `invite.delete`（仅 `exhausted` / `expired` / `revoked`）。要复用这段提示词请先按 [status.md](status.md) 的现状改写。
 
 ```text
 # 角色与项目上下文

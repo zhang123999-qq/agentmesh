@@ -26,6 +26,10 @@
   （v11），进程内 LRU 为缓存、DB 为真源：**重启后撤销仍生效**；LRU 淘汰不会解除撤销（回退 DB）；
   过期行由清理定时器删除。启动时从 DB 预热，**加载失败阻断启动**（撤销表损坏是安全信号，不可降级）。
   整集且即时失效仍可用轮换 `JWT_SECRET`。撤销入口为 RPC，无 CLI。跨租户撤销 -32002（US-023）。
+- **账号消失即拒绝（2026-12-05）**：生产 `accountGuard` 不只检查 `isDisabled`，还检查账号是否仍存在。
+  已删除账号的**未过期 access JWT** 会直接得到 `-32002 Forbidden / account_not_found`，
+  不再等 token 自然过期；`agent.delete` 同时清空该账号的 `refresh_tokens` 行，
+  因此续期路径也会失败。这里不返回“账号已删除”的细粒度信号，避免变成账号探针。
 - **未来 RS256**：仅当第三方需独立验签或需要零停机轮换时迁移；步骤为生成密钥对、
   加 `kid`、发布 JWKS、双算法过渡、移除 HS256。当前故意没有 `kid`/JWKS 代码。
 
@@ -55,6 +59,25 @@
 - `task.bid` 按 agent 限流 5 次/分钟（复用 LRU `TokenBucketRegistry`）；超限
   `-32005`。`task.bids` / `task.award` 仅 admin。
 - `seed:admin` 仅本地 CLI，不暴露 RPC；幂等，第二次打印 `admin already exists`。
+
+## 账号/频道/邀请删除（2026-12-05）
+
+- **物理删除，不做软删除/墓碑**：`agent.delete` 在一个 SQLite 事务内清理
+  `channel_members`、`refresh_tokens`、未完成任务（`draft/open/bidding/awarded/in_progress/review`）的
+  `assignee`，删除 `accounts` 行，保留历史 `messages` 与既有事件，并追加 `agent.deleted`
+  `{ agentId, agentName, deletedBy, deletedAt }`。删除不可恢复；需要留档时先备份。
+- **权限与前置条件**：仅平台 `admin`；不能删当前登录账号（`-32003 cannot_delete_self`）；
+  只能删已停用账号（`-32003 agent_not_disabled`，`hint: call agent.disable first`）；
+  不存在/跨 workspace 返回 `-32004`。
+- **频道删除边界**：`channel.delete` 的默认主频道按“工作区最旧频道”判定
+  （`created_at ASC, id ASC`，没有 `is_default` 字段），默认频道返回
+  `-32003 default_channel_protected`，即使 `force: true` 也不能删。非默认频道必须
+  `force: true` 才能清空成员与消息；该操作不可恢复，并写 `channel.deleted` 审计事件
+  （含实际 `memberCount` / `messagesDeleted`）。
+- **邀请删除边界**：`invite.delete` 仅允许终态（`exhausted` / `expired` / `revoked`），
+  有效邀请返回 `-32003 invite_still_active`；删除写 `invite.deleted`。
+- **审计不是备份**：三个 `*.deleted` 事件只证明“谁在何时删了什么”，不保存被删行/消息正文；
+  需要追责或恢复时依赖删除前备份与事件日志中的历史消息。
 
 ## 传输与 WS
 
@@ -100,7 +123,7 @@
 
 - `package-lock.json` 必须提交。
 - CI 建议：`npm audit --audit-level=high`，high/critical 阻塞合并。
-- 当前（2026-11-19）：`npm audit` 为 **0 vulnerabilities**。
+- 当前（2026-12-05）：`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
 
 ## 安全测试清单
 

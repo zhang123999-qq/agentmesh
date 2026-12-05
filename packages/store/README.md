@@ -116,4 +116,20 @@ SQL 为 `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`
 `WorkspacesDao`，由 `createRepositories(db)` 一次性装好。
 `EventsDao` 只提供 `append`，没有 update/delete —— 日志不可变。
 `RefreshTokensDao` 提供 `create` / `findByHash` / `rotate` / `revokeAllForAgent` /
-`countActive` / `pruneExpired`，所有轮换与吊销由服务端在 `withTransaction()` 内调用。
+`countActive` / `deleteAllForAgent` / `pruneExpired`，所有轮换与吊销由服务端在
+`withTransaction()` 内调用。`deleteAllForAgent` 是 `agent.delete` 的物理清理入口：
+只删该账号在指定 workspace 的续期行，不做软删除。
+
+清理相关 DAO 入口：
+
+- `ChannelsDao.firstId(workspaceId)`：按 `created_at ASC, id ASC` 取最旧频道，作为
+  “默认主频道”的判定依据（没有 `is_default` 持久字段）；`channel.delete` 用它在事务内
+  拒绝默认频道。
+- `ChannelsDao.delete(id, workspaceId)` / `MessagesDao.deleteByChannel(channelId, workspaceId)`：
+  强制删除频道时使用；前者删频道行，后者删该频道全部消息。
+- `ChannelMembersDao.deleteByChannel` / `ChannelMembersDao.deleteByAgent`：分别用于
+  清空频道成员与清理被删除账号的成员关系。
+- `TasksDao.clearAssigneeForAgent(agentId, workspaceId)`：把未完成任务
+  （`draft/open/bidding/awarded/in_progress/review`）的 `assignee` 置空，保留任务本身与历史。
+- `InvitesDao.delete`：只允许删除终态邀请（`exhausted` / `expired` / `revoked`），
+  由服务端在 `invite.delete` 前校验。
