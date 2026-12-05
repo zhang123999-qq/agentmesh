@@ -10,6 +10,9 @@
  *   `status`, with `limit`/`offset` paging.
  * - `task.get`     — `admin`/`agent`: one task by id, **including `version`**
  *   (the optimistic-concurrency token US-009 echoes back on award/bid CAS).
+ * - `task.claim`   — `admin`/`workspace_admin`/`agent`: atomically self-claim
+ *   an unassigned `open`/`bidding` task (`in_progress`) under CAS, so no
+ *   admin award is needed for the unattended loop.
  *
  * ## The state machine
  *
@@ -19,8 +22,8 @@
  *
  * ```
  * draft → open → bidding → awarded → in_progress → review → done
- *                  ↓         ↓          ↓            ↓
- *               failed    failed     failed       failed
+ *            ↘        ↘                   ↓            ↓
+ *          in_progress  in_progress     failed       failed
  * open → cancelled        (admin cancel, see below)
  * ```
  *
@@ -108,6 +111,8 @@ export const TASK_PUBLISH_ROLES: readonly AuthContext['role'][] = ['admin', 'wor
 export const TASK_READ_ROLES: readonly AuthContext['role'][] = ['admin', 'workspace_admin', 'agent'];
 /** Roles allowed to place a bid. */
 export const TASK_BID_ROLES: readonly AuthContext['role'][] = ['admin', 'workspace_admin', 'agent'];
+/** Roles allowed to atomically self-claim an unassigned task. */
+export const TASK_CLAIM_ROLES: readonly AuthContext['role'][] = ['admin', 'workspace_admin', 'agent'];
 /** Roles allowed to inspect the bid set / award a task. */
 export const TASK_AWARD_ROLES: readonly AuthContext['role'][] = ['admin', 'workspace_admin'];
 /** Roles that may report progress / complete / fail (subject to assignee check). */
@@ -128,8 +133,8 @@ export const DEFAULT_BID_BURST = 5;
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> =
   Object.freeze({
     draft: ['open'],
-    open: ['bidding', 'cancelled'],
-    bidding: ['awarded', 'failed', 'cancelled'],
+    open: ['bidding', 'in_progress', 'cancelled'],
+    bidding: ['awarded', 'in_progress', 'failed', 'cancelled'],
     awarded: ['in_progress', 'failed'],
     in_progress: ['review', 'failed', 'cancelled'],
     review: ['done', 'failed', 'in_progress', 'cancelled'],
@@ -223,6 +228,18 @@ function notAssignee(taskId: string, assignee: string | null): ProtocolError {
     JsonRpcErrorCode.Forbidden,
     'Only the assigned agent may report progress or finish this task',
     { taskId, assignee, reason: 'not_assignee' },
+  );
+}
+
+function taskAlreadyClaimed(
+  taskId: string,
+  assignee: string,
+  status: TaskStatus,
+): ProtocolError {
+  return new ProtocolError(
+    JsonRpcErrorCode.InvalidState,
+    `Task ${taskId} is already assigned`,
+    { taskId, assignee, status, reason: 'task_already_claimed' },
   );
 }
 
@@ -656,6 +673,19 @@ export interface AwardInput {
   readonly expectedVersion: number;
   readonly awardeeId?: string;
   readonly strategy?: 'manual' | 'auto';
+}
+
+export interface ClaimInput {
+  readonly taskId: string;
+  /** The `version` the caller observed via `task.get`. */
+  readonly expectedVersion: number;
+}
+
+export interface ClaimResult {
+  readonly task: TaskView;
+  readonly version: number;
+  /** `seq` of the appended `task.status.changed` event. */
+  readonly seq: number;
 }
 
 export interface AwardResult {
@@ -1160,6 +1190,76 @@ export class TasksService {
     if (task === undefined) throw notFoundTask(taskId);
     const bids = this.#taskBids.listByTask(taskId, { workspaceId });
     return { taskId, bids: bids.map(toBidView), total: bids.length };
+  }
+
+  /**
+   * Atomically self-claim an unassigned `open`/`bidding` task.
+   *
+   * This is the unattended path that replaces "bid, then wait for an admin
+   * award": the caller observes `version` through `task.get`, sends it as
+   * `expectedVersion`, and the CAS below makes exactly one concurrent claimer
+   * win. A loser gets `-32007`; a fresh task already assigned to someone gets
+   * `-32003` with `reason: 'task_already_claimed'`.
+   */
+  claim(
+    input: ClaimInput,
+    actor: AuthContext,
+    workspaceId: string = this.#workspaceId,
+  ): ClaimResult {
+    const task = this.#tasks.get(input.taskId, workspaceId);
+    if (task === undefined) throw notFoundTask(input.taskId);
+    this.#assertClaimable(task, input.expectedVersion);
+
+    const at = this.#clock();
+    const outcome = withTransaction(this.#db, () => {
+      const current = this.#tasks.get(input.taskId, workspaceId);
+      if (current === undefined) throw notFoundTask(input.taskId);
+      this.#assertClaimable(current, input.expectedVersion);
+
+      const changes = this.#tasks.updateWithVersion(
+        current.id,
+        input.expectedVersion,
+        { status: 'in_progress', assignee: actor.agentId },
+        { workspaceId, updatedAt: at },
+      );
+      if (changes === 0) {
+        const now = this.#tasks.get(current.id, workspaceId);
+        throw versionConflict(
+          current.id,
+          input.expectedVersion,
+          now?.version ?? null,
+          current.status,
+          'in_progress',
+        );
+      }
+
+      const version = input.expectedVersion + 1;
+      const event = this.#events.append({
+        aggregateId: aggregateIdOf('task', current.id),
+        type: 'task.status.changed',
+        version,
+        payload: {
+          taskId: current.id,
+          from: current.status,
+          to: 'in_progress',
+          version,
+          at,
+          actorId: actor.agentId,
+        },
+        ts: at,
+        workspaceId,
+      });
+
+      const row = this.#tasks.get(current.id, workspaceId);
+      if (row === undefined) throw notFoundTask(current.id);
+      return { row, event, version };
+    });
+
+    return {
+      task: toView(outcome.row),
+      version: outcome.version,
+      seq: outcome.event.seq,
+    };
   }
 
   /**
@@ -1828,6 +1928,29 @@ export class TasksService {
   }
 
   /**
+   * Claim preconditions with CAS precedence: stale version is `-32007`; a
+   * fresh task that is no longer an unassigned `open`/`bidding` row is
+   * `-32003` (and assignment uses a stable `task_already_claimed` reason).
+   */
+  #assertClaimable(task: Task, expectedVersion: number): void {
+    if (task.version !== expectedVersion) {
+      throw versionConflict(
+        task.id,
+        expectedVersion,
+        task.version,
+        task.status,
+        'in_progress',
+      );
+    }
+    if (task.assignee !== null) {
+      throw taskAlreadyClaimed(task.id, task.assignee, task.status);
+    }
+    if (task.status !== 'open' && task.status !== 'bidding') {
+      throw invalidTransition(task.id, task.status, 'in_progress');
+    }
+  }
+
+  /**
    * Award preconditions with CAS precedence: if the caller's version is stale,
    * the answer is `-32007` even when a concurrent winner already moved the
    * task out of `bidding`. Otherwise a non-bidding task is `-32003`.
@@ -2318,6 +2441,31 @@ export function registerTasksModule(
       return service.listBids(taskId, ctx.workspaceId);
     },
     { description: 'List live bids for a task (admin only)' },
+  );
+
+  registry.registerHandler(
+    METHODS.task.claim,
+    async (ctx, params) => {
+      const auth = requireRole(ctx, TASK_CLAIM_ROLES);
+      const input = asParamsObject(params, METHODS.task.claim);
+      const taskId = readRequiredString(input, 'taskId', 128);
+      const expectedVersion = readRequiredNonNegativeInteger(input, 'expectedVersion');
+      const result = service.claim(
+        { taskId, expectedVersion },
+        auth,
+        ctx.workspaceId,
+      );
+      ctx.logger.info({
+        taskId,
+        agentId: auth.agentId,
+        status: result.task.status,
+        version: result.version,
+        seq: result.seq,
+        msg: 'task.claimed',
+      });
+      return result;
+    },
+    { description: 'Atomically claim an unassigned open/bidding task' },
   );
 
   registry.registerHandler(

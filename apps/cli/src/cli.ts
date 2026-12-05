@@ -45,6 +45,7 @@ import {
   runTaskAward,
   runTaskBid,
   runTaskBids,
+  runTaskClaim,
   runTaskCancel,
   runTaskComplete,
   runTaskFail,
@@ -114,6 +115,7 @@ Tasks:
   task get --task <taskId>
   task bid --task <taskId> --price <n> [--eta <n>] [--approach <text>]
            [--confidence <0..1>]
+  task claim --task <taskId> [--expected-version <n>]
   task bids --task <taskId>
   task award --task <taskId> --expected-version <n> [--awardee <agentId>]
              [--strategy manual|auto]
@@ -340,6 +342,9 @@ export async function run(argv: readonly string[], options: RunOptions = {}): Pr
             return 0;
           case 'bid':
             await withClient(false, runTaskBid);
+            return 0;
+          case 'claim':
+            await withClient(false, runTaskClaim);
             return 0;
           case 'bids':
             await withClient(false, runTaskBids);

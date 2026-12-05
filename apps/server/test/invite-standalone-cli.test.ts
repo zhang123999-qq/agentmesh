@@ -272,6 +272,41 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     expect(tasks.status).toBe(0);
     expect(tasks.output).toContain('[task] total=0');
 
+    // ---- 3. Unattended task loop through the downloaded CLI ---------------
+    const queued = app.tasks!.publish({ title: 'CLI unattended claim' }, STATIC_ACTOR);
+    const listed = await runCli(scriptPath, ['task', 'list'], env);
+    expect(listed.status).toBe(0);
+    expect(listed.output).toContain(`[task] ${queued.task.id} open v1 assignee=-`);
+    expect(listed.output).not.toContain('undefined');
+
+    const claimed = await runCli(
+      scriptPath,
+      ['task', 'claim', '--task', queued.task.id],
+      env,
+    );
+    expect(claimed.status).toBe(0);
+    expect(claimed.output).toContain(
+      `[task] claimed ${queued.task.id} status=in_progress v2 assignee=${credentials.agentId}`,
+    );
+    expect(app.tasks!.get(queued.task.id)).toMatchObject({
+      status: 'in_progress',
+      assignee: credentials.agentId,
+      version: 2,
+    });
+
+    const completed = await runCli(
+      scriptPath,
+      ['task', 'complete', '--task', queued.task.id, '--note', 'CLI delivered'],
+      env,
+    );
+    expect(completed.status).toBe(0);
+    expect(completed.output).toContain(`[task] completed ${queued.task.id} (was v2)`);
+    expect(app.tasks!.get(queued.task.id)).toMatchObject({
+      status: 'review',
+      progress: 100,
+      version: 3,
+    });
+
     // `listen` must receive a live message and answer it.
     const listener = startListener(
       scriptPath,

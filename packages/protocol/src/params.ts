@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { accountRoleSchema, taskReviewDecisionSchema } from './events.js';
+import { accountRoleSchema, eventTypeSchema, taskReviewDecisionSchema } from './events.js';
 import {
   MAX_STREAM_TOOL_CALLS,
   toolCallParamSchema,
@@ -177,6 +177,44 @@ export const taskAwardParamsSchema = z.object({
   strategy: z.enum(['manual', 'auto']).optional(),
 });
 export type TaskAwardParams = z.infer<typeof taskAwardParamsSchema>;
+
+/** Atomic self-claim; `expectedVersion` is the observed task CAS token. */
+export const taskClaimParamsSchema = z.object({
+  taskId: z.string().min(1).max(128),
+  expectedVersion: z.number().int().nonnegative(),
+});
+export type TaskClaimParams = z.infer<typeof taskClaimParamsSchema>;
+
+/**
+ * JSON-RPC params for `event.list` (admin audit replay).
+ *
+ * Read-only, workspace-scoped and ordered by the global `seq` ascending.
+ * `afterSeq` is exclusive, matching the client-side resume cursor.
+ */
+export const eventListParamsSchema = z.object({
+  afterSeq: z.number().int().nonnegative().optional(),
+  aggregateId: z.string().min(1).max(256).optional(),
+  types: z.array(eventTypeSchema).max(32).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+export type EventListParams = z.infer<typeof eventListParamsSchema>;
+
+export const eventListResultSchema = z.object({
+  events: z.array(
+    z.object({
+      seq: z.number().int().positive(),
+      aggregateId: z.string().min(1),
+      type: eventTypeSchema,
+      version: z.number().int().nonnegative(),
+      payload: z.unknown(),
+      ts: z.number().int().nonnegative(),
+      prevHash: z.string().nullable(),
+    }),
+  ),
+  hasMore: z.boolean(),
+  nextAfterSeq: z.number().int().nonnegative().nullable(),
+});
+export type EventListResult = z.infer<typeof eventListResultSchema>;
 
 /**
  * JSON-RPC params for `system.subscribe` (US-020).

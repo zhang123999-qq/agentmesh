@@ -53,12 +53,18 @@ export const METHODS = {
   presence: {
     list: 'presence.list',
   },
+  event: {
+    /** Admin-only read-only audit replay over the append-only event log. */
+    list: 'event.list',
+  },
   task: {
     publish: 'task.publish',
     list: 'task.list',
     get: 'task.get',
     bid: 'task.bid',
     bids: 'task.bids',
+    /** Atomic self-claim: open/bidding → in_progress for the calling agent. */
+    claim: 'task.claim',
     award: 'task.award',
     progress: 'task.progress',
     complete: 'task.complete',
@@ -102,11 +108,13 @@ export const METHOD_NAMES = [
   METHODS.message.streamDelta,
   METHODS.message.streamFinish,
   METHODS.presence.list,
+  METHODS.event.list,
   METHODS.task.publish,
   METHODS.task.list,
   METHODS.task.get,
   METHODS.task.bid,
   METHODS.task.bids,
+  METHODS.task.claim,
   METHODS.task.award,
   METHODS.task.progress,
   METHODS.task.complete,

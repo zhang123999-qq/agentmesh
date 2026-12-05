@@ -26,7 +26,7 @@ packages/protocol    线上契约：zod schemas（信封 / 事件 / 控制帧 / 
 packages/protocol   JSON-RPC 2.0 / 事件 / 控制帧 / 方法名 / 错误码
 packages/store      SQLite 迁移（v1–v16）与 12 张业务表 + 迁移台账的类型化 DAO
 packages/core       只追加 EventStore、4 个聚合 reducer、replay、snapshot、hash chain、CRDT（OR-Set/LWW）
-packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、37 个类型化 RPC 方法（覆盖全部已注册）
+packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、40 个类型化 RPC 方法（覆盖全部已注册）
 packages/adapters   AgentAdapter 接口 + 6 家模板（grok/muse/hermes/openclaw/codex + openai）
 packages/mock-agents planner / coder / reviewer 模拟体 + 端到端 demo
 apps/server         Fastify、dispatcher、registry、pino、WS gateway、账号/频道/任务/工作区/撤销/哈希链/可观测性模块
@@ -263,20 +263,21 @@ v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC *
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。
 
-## 已实现的 RPC（37 / 37）
+## 已实现的 RPC（40 / 40）
 
 | 分组 | 方法 |
 | --- | --- |
 | agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.refresh`（v13，refreshToken 换新 JWT + 新 refreshToken，原子轮换） / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话，同时吊销全部 refreshToken） / `agent.resetSecret`（admin，v14 水位线作废旧 JWT + 吊销 refresh + 踢线） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，一次性码换 `agentId`+`secret`） |
-| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
+| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin，仅空频道） |
 | message | `message.send` / `message.history` / `message.stream.start` / `message.stream.delta` / `message.stream.finish`（v16/协议 1.1，瞬时流式帧，只有 `finish` 落一条消息） |
 | presence | `presence.list`（在线快照，按 workspace 分片，Web 提及选择器数据源） |
-| task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
+| event | `event.list`（admin/workspace_admin，按 `seq` 升序回放事件日志，支持 `afterSeq` / `aggregateId` / `types` / `limit`） |
+| task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.claim`（原子自认领 `open`/`bidding` → `in_progress`） / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 37 个协议方法均已注册（无 `-32601`）。
+全部 40 个协议方法均已注册（无 `-32601`）。
 
 RPC 之外还有五个面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码 + `invites.peek()`
 只读校验，四个 GET **都不消耗兑换次数**）：
@@ -411,7 +412,9 @@ stateDiagram-v2
     [*] --> open: task.publish (无 deadline)
     [*] --> bidding: task.publish (有 deadline)
     open --> bidding: task.publish (补 deadline)
+    open --> in_progress: task.claim (CAS)
     open --> cancelled: task.cancel / closeExpiredBidding
+    bidding --> in_progress: task.claim (CAS)
     bidding --> awarded: task.award (CAS)
     bidding --> cancelled: closeExpiredBidding (无 live bid)
     awarded --> in_progress: task.progress 首次上报 (CAS)

@@ -446,6 +446,104 @@ describe('task lifecycle state machine', () => {
     return { root, task: published.task };
   }
 
+  it('lets an agent claim an open task and complete it without admin award', async () => {
+    const h = makeHarness();
+    const { task } = await publishAsRoot(h);
+    const worker = await h.register('worker', 'agent');
+
+    const claimed = resultOf<{ task: TaskResult; version: number; seq: number }>(
+      await h.call(
+        METHODS.task.claim,
+        { taskId: task.id, expectedVersion: task.version },
+        { token: worker.token },
+      ),
+    );
+    expect(claimed.task).toMatchObject({
+      status: 'in_progress',
+      assignee: worker.agentId,
+      version: 2,
+    });
+
+    const completed = resultOf<{ task: TaskResult; version: number; seq: number }>(
+      await h.call(
+        METHODS.task.complete,
+        { taskId: task.id, expectedVersion: 2, note: 'claimed and delivered' },
+        { token: worker.token },
+      ),
+    );
+    expect(completed.task).toMatchObject({ status: 'review', version: 3 });
+
+    const log = h.events.loadAggregate(`task:${task.id}`);
+    expect(log.map((event) => event.type)).toEqual([
+      'task.published',
+      'task.status.changed',
+      'task.completed',
+    ]);
+    expect(log[1]?.payload).toMatchObject({
+      from: 'open',
+      to: 'in_progress',
+      version: 2,
+      actorId: worker.agentId,
+    });
+  });
+
+  it('rejects a stale claim and a second claim on an assigned task', async () => {
+    const h = makeHarness();
+    const { task } = await publishAsRoot(h);
+    const first = await h.register('first', 'agent');
+    const second = await h.register('second', 'agent');
+
+    resultOf(
+      await h.call(
+        METHODS.task.claim,
+        { taskId: task.id, expectedVersion: task.version },
+        { token: first.token },
+      ),
+    );
+
+    const stale = errorOf(
+      await h.call(
+        METHODS.task.claim,
+        { taskId: task.id, expectedVersion: task.version },
+        { token: second.token },
+      ),
+    );
+    expect(stale.code).toBe(JsonRpcErrorCode.VersionConflict);
+
+    const taken = errorOf(
+      await h.call(
+        METHODS.task.claim,
+        { taskId: task.id, expectedVersion: 2 },
+        { token: second.token },
+      ),
+    );
+    expect(taken.code).toBe(JsonRpcErrorCode.InvalidState);
+    expect(taken.data).toMatchObject({
+      taskId: task.id,
+      assignee: first.agentId,
+      reason: 'task_already_claimed',
+    });
+    expect(h.service.get(task.id)).toMatchObject({
+      status: 'in_progress',
+      assignee: first.agentId,
+      version: 2,
+    });
+  });
+
+  it('rejects observer claims with -32002', async () => {
+    const h = makeHarness();
+    const { task } = await publishAsRoot(h);
+    const observer = await h.register('watcher', 'observer');
+    const denied = errorOf(
+      await h.call(
+        METHODS.task.claim,
+        { taskId: task.id, expectedVersion: task.version },
+        { token: observer.token },
+      ),
+    );
+    expect(denied.code).toBe(JsonRpcErrorCode.Forbidden);
+  });
+
   it('accepts the full open → bidding → awarded → in_progress → review → done chain', async () => {
     const h = makeHarness();
     const { root, task } = await publishAsRoot(h);
@@ -517,7 +615,6 @@ describe('task lifecycle state machine', () => {
 
     const illegal: Array<[TaskStatus, TaskStatus]> = [
       ['open', 'done'],
-      ['open', 'in_progress'],
       ['open', 'awarded'],
     ];
     for (const [from, to] of illegal) {
@@ -629,6 +726,8 @@ describe('task lifecycle state machine', () => {
     expect(canTransition('cancelled', 'failed')).toBe(false);
     expect(canTransition('failed', 'open')).toBe(false);
     expect(canTransition('draft', 'open')).toBe(true);
+    expect(canTransition('open', 'in_progress')).toBe(true);
+    expect(canTransition('bidding', 'in_progress')).toBe(true);
     expect(TASK_TRANSITIONS.cancelled).toEqual([]);
   });
 

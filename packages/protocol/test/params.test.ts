@@ -4,6 +4,8 @@ import {
   MAX_ARTIFACT_REF_LENGTH,
   MAX_ARTIFACTS,
   MAX_PROGRESS_NOTE_LENGTH,
+  eventListParamsSchema,
+  taskClaimParamsSchema,
   taskCompleteParamsSchema,
   taskFailParamsSchema,
   taskProgressParamsSchema,
@@ -72,6 +74,31 @@ describe('US-011 task execution params', () => {
       expect(() =>
         taskFailParamsSchema.parse({ taskId: 'tsk_1', expectedVersion }),
       ).toThrow();
+    }
+  });
+});
+
+describe('task.claim and event.list params', () => {
+  it('accepts a CAS claim and a filtered audit replay', () => {
+    expect(
+      taskClaimParamsSchema.parse({ taskId: 'tsk_1', expectedVersion: 1 }),
+    ).toMatchObject({ taskId: 'tsk_1', expectedVersion: 1 });
+    expect(
+      eventListParamsSchema.parse({
+        afterSeq: 40,
+        aggregateId: 'task:tsk_1',
+        types: ['task.published', 'task.completed'],
+        limit: 200,
+      }),
+    ).toMatchObject({ afterSeq: 40, limit: 200 });
+  });
+
+  it('rejects unknown types and out-of-range limits', () => {
+    expect(() =>
+      eventListParamsSchema.parse({ types: ['not.an.event'] }),
+    ).toThrow();
+    for (const limit of [0, 201, 1.5]) {
+      expect(() => eventListParamsSchema.parse({ limit })).toThrow();
     }
   });
 });

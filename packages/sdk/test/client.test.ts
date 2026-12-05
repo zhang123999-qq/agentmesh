@@ -259,6 +259,51 @@ describe('AgentMeshClient transport', () => {
     client.close();
   });
 
+  it('sends task.claim and event.list on the RPC surface', async () => {
+    const factory = new MockFactory();
+    const client = new AgentMeshClient({
+      url: 'ws://mock',
+      transportFactory: factory.factory,
+      autoReconnect: false,
+    });
+    const connecting = client.connect();
+    const transport = factory.last;
+    transport.open();
+    welcome(transport);
+    await connecting;
+
+    const claiming = client.claim({ taskId: 'tsk_1', expectedVersion: 1 });
+    const claim = transport.lastRequest('task.claim') as Record<string, unknown>;
+    expect(claim.params).toMatchObject({ taskId: 'tsk_1', expectedVersion: 1 });
+    respond(transport, claim, {
+      task: { taskId: 'tsk_1', status: 'in_progress', version: 2 },
+      version: 2,
+      seq: 41,
+    });
+    await expect(claiming).resolves.toMatchObject({ version: 2, seq: 41 });
+
+    const listing = client.listEvents({
+      afterSeq: 40,
+      aggregateId: 'task:tsk_1',
+      types: ['task.published', 'task.status.changed'],
+      limit: 50,
+    });
+    const list = transport.lastRequest('event.list') as Record<string, unknown>;
+    expect(list.params).toMatchObject({
+      afterSeq: 40,
+      aggregateId: 'task:tsk_1',
+      types: ['task.published', 'task.status.changed'],
+      limit: 50,
+    });
+    respond(transport, list, {
+      events: [],
+      hasMore: false,
+      nextAfterSeq: null,
+    });
+    await expect(listing).resolves.toMatchObject({ events: [], hasMore: false });
+    client.close();
+  });
+
   it('maps -32007 to VersionConflictError with task context', async () => {
     const factory = new MockFactory();
     const client = new AgentMeshClient({

@@ -54,7 +54,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、37 个类型化方法（覆盖全部已注册 RPC） |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、40 个类型化方法（覆盖全部已注册 RPC） |
 | US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板 + `OpenAIAdapter`（第 6 家，完整执行闭环）、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
@@ -160,6 +160,9 @@ US-009 的关键语义：
 - `DEMO_MODE=true` 强制 `AlwaysExploreForDemo`；否则默认 5% 概率探索。
 - `task.award` 必填 `expectedVersion`；并发时第二个请求 `-32007`，事件日志仅一条
   `task.awarded`；`task.awarded` 走 `withTransaction` 帧栈，提交后才 emit。
+- `task.claim` 允许 `agent` 自助认领未分配的 `open`/`bidding` 任务（CAS），
+  原子更新为 `in_progress` + `assignee=actor.agentId`，追加 `task.status.changed`；
+  版本过期 `-32007`，已被认领 `-32003`（`reason=task_already_claimed`）。
 - `task.bid` 限流 5/min/agent，复用 LRU `TokenBucketRegistry`。
 - `biddingDeadline` 到期且无 live bid → `closeExpiredBidding` 将任务 `cancelled`；
   已有 bid 则保持 `bidding` 等待 award。
@@ -224,13 +227,14 @@ US-013 的关键语义：
 | --- | --- |
 | agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.redeem`（匿名，凭一次性码换账号） |
-| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` |
-| message | `message.send` / `message.history` |
-| task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
+| channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin，仅空频道） |
+| message | `message.send` / `message.history` / `message.stream.start` / `message.stream.delta` / `message.stream.finish` |
+| event | `event.list`（admin/workspace_admin，按 `seq` 升序回放） |
+| task | `task.publish` / `task.list` / `task.get` / `task.bid` / `task.bids` / `task.claim` / `task.award` / `task.progress` / `task.complete` / `task.fail` / `task.review` / `task.reassign` / `task.cancel` |
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 33 个协议方法均已注册（无 `-32601`）。
+全部 40 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 

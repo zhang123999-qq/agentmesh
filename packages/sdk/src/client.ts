@@ -53,6 +53,7 @@ import {
   type TaskBidParams,
   type TaskBidPlacedPayload,
   type TaskCancelParams,
+  type TaskClaimParams,
   type TaskCompactionCompletedPayload,
   type TaskCompleteParams,
   type TaskFailParams,
@@ -92,6 +93,8 @@ import type {
   ListAccountsParams,
   ListBidsParams,
   ListChannelsParams,
+  ListEventsParams,
+  ListEventsResult,
   ListTasksParams,
   MessageHistoryResult,
   MessageView,
@@ -705,6 +708,11 @@ export class AgentMeshClient {
     return this.#request(METHODS.task.bids, params);
   }
 
+  /** Atomically self-claim an unassigned `open`/`bidding` task. */
+  claim(params: TaskClaimParams): Promise<TaskMutationResult> {
+    return this.#request(METHODS.task.claim, params);
+  }
+
   award(params: TaskAwardParams): Promise<AwardResult> {
     return this.#request(METHODS.task.award, params);
   }
@@ -731,6 +739,11 @@ export class AgentMeshClient {
 
   cancel(params: TaskCancelParams): Promise<TaskMutationResult> {
     return this.#request(METHODS.task.cancel, params);
+  }
+
+  /** Admin-only: replay workspace audit events in ascending `seq` order. */
+  listEvents(params: ListEventsParams = {}): Promise<ListEventsResult> {
+    return this.#request(METHODS.event.list, params);
   }
 
   /**

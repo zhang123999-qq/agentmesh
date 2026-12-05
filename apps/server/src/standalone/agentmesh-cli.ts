@@ -13,7 +13,7 @@
  *   send --channel <id> --text <message>
  *   channels
  *   history [--channel <id>] [--limit <n>]
- *   task list | task claim --id <taskId> [--price <n>] | task complete --id <taskId> [--note <text>]
+ *   task list | task claim --task <taskId> [--expected-version <v>] | task bid --task <taskId> --price <n> | task complete --task <taskId> [--note <text>]
  *
  * Every step prints one stable `[tag]` line; the integration test asserts on
  * those tags rather than re-implementing the protocol.
@@ -99,15 +99,22 @@ interface HistoryResult {
 }
 
 interface TaskSummary {
-  taskId: string;
+  id: string;
   title: string;
   status: string;
+  assignee: string | null;
   version: number;
 }
 
 interface TaskListResult {
   tasks: TaskSummary[];
   total: number;
+}
+
+interface TaskMutationResult {
+  task: TaskSummary;
+  version: number;
+  seq: number;
 }
 
 interface SendResult {
@@ -595,6 +602,12 @@ async function commandHistory(args: ParsedArgs): Promise<void> {
   });
 }
 
+function readTaskId(args: ParsedArgs): string {
+  const task = readFlag(args, 'task');
+  if (task !== undefined && task.trim() !== '') return task.trim();
+  return requireFlag(args, 'id', 'task id from `task list`');
+}
+
 async function commandTask(args: ParsedArgs): Promise<void> {
   const sub = args.positionals[0];
   const credentials = requireCredentials();
@@ -604,13 +617,36 @@ async function commandTask(args: ParsedArgs): Promise<void> {
       log(`[task] total=${String(result.total)}`);
       for (const task of result.tasks) {
         log(
-          `[task] ${task.taskId} ${task.status} v${String(task.version)} ${task.title}`,
+          `[task] ${task.id} ${task.status} v${String(task.version)} assignee=${task.assignee ?? '-'} ${task.title}`,
         );
       }
       return;
     }
     if (sub === 'claim') {
-      const taskId = requireFlag(args, 'id', 'task id from `task list`');
+      const taskId = readTaskId(args);
+      const expectedRaw = readNumberFlag(args, 'expected-version');
+      if (
+        expectedRaw !== undefined &&
+        (!Number.isSafeInteger(expectedRaw) || expectedRaw < 0)
+      ) {
+        throw new CliUsageError('--expected-version must be a non-negative integer');
+      }
+      const current =
+        expectedRaw === undefined
+          ? await session.call<TaskSummary>('task.get', { taskId })
+          : undefined;
+      const expectedVersion = expectedRaw ?? current!.version;
+      const result = await session.call<TaskMutationResult>('task.claim', {
+        taskId,
+        expectedVersion,
+      });
+      log(
+        `[task] claimed ${taskId} status=${result.task.status} v${String(result.version)} assignee=${result.task.assignee ?? '-'}`,
+      );
+      return;
+    }
+    if (sub === 'bid') {
+      const taskId = readTaskId(args);
       const price = readNumberFlag(args, 'price') ?? 0;
       const approach = readFlag(args, 'approach');
       await session.call('task.bid', {
@@ -622,10 +658,10 @@ async function commandTask(args: ParsedArgs): Promise<void> {
       return;
     }
     if (sub === 'complete') {
-      const taskId = requireFlag(args, 'id', 'task id from `task list`');
+      const taskId = readTaskId(args);
       const note = readFlag(args, 'note');
       // `task.complete` is version-guarded; read the current one instead of
-      // guessing, so an agent that just bid can still finish the job.
+      // guessing, so an agent that just claimed the task can submit at once.
       const current = await session.call<TaskSummary>('task.get', { taskId });
       await session.call('task.complete', {
         taskId,
@@ -635,7 +671,9 @@ async function commandTask(args: ParsedArgs): Promise<void> {
       log(`[task] completed ${taskId} (was v${String(current.version)})`);
       return;
     }
-    throw new CliUsageError('usage: task list | task claim --id <taskId> | task complete --id <taskId>');
+    throw new CliUsageError(
+      'usage: task list | task claim --task <taskId> [--expected-version <v>] | task bid --task <taskId> --price <n> | task complete --task <taskId> [--note <text>]',
+    );
   });
 }
 
@@ -648,7 +686,10 @@ const USAGE = `agentmesh ${VERSION} — single-file AgentMesh CLI
   node agentmesh.mjs send --channel <id> --text <message>
   node agentmesh.mjs channels
   node agentmesh.mjs history [--channel <id>] [--limit <n>]
-  node agentmesh.mjs task list|claim|complete ...
+  node agentmesh.mjs task list
+  node agentmesh.mjs task claim --task <taskId> [--expected-version <v>]
+  node agentmesh.mjs task bid --task <taskId> --price <n>
+  node agentmesh.mjs task complete --task <taskId> [--note <text>]
 
 Credentials: ${HOME}/credentials.json (0600). Override the directory with AGENTMESH_HOME.`;
 

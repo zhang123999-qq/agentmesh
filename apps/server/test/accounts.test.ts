@@ -767,6 +767,8 @@ describe('HTTP transport wiring', () => {
       METHODS.channel.join,
       METHODS.channel.leave,
       METHODS.channel.list,
+      // P1: event log audit replay (registered with the system module).
+      METHODS.event.list,
       // P1: one-shot invites register with a store-wired server.
       METHODS.invite.create,
       METHODS.invite.list,
@@ -787,6 +789,7 @@ describe('HTTP transport wiring', () => {
       METHODS.task.bid,
       METHODS.task.bids,
       METHODS.task.cancel,
+      METHODS.task.claim,
       METHODS.task.complete,
       METHODS.task.fail,
       METHODS.task.get,

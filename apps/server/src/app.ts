@@ -470,6 +470,7 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
         'system',
         registerSystemModule(registry, {
           gateway,
+          events: store.repos.events,
           workspaceId: 'default',
         }),
       );

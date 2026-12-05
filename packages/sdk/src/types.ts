@@ -4,6 +4,7 @@ import type {
   TaskAwardParams,
   TaskBidParams,
   TaskCancelParams,
+  TaskClaimParams,
   TaskCompleteParams,
   TaskFailParams,
   TaskProgressParams,
@@ -276,11 +277,37 @@ export interface ListBidsParams {
   readonly taskId: string;
 }
 
+/** Admin-only audit replay over the workspace event log. */
+export interface ListEventsParams {
+  /** Exclusive lower bound: return events with `seq > afterSeq`. */
+  readonly afterSeq?: number;
+  readonly aggregateId?: string;
+  readonly types?: readonly string[];
+  readonly limit?: number;
+}
+
+export interface AuditEventView {
+  readonly seq: number;
+  readonly aggregateId: string;
+  readonly type: string;
+  readonly version: number;
+  readonly payload: unknown;
+  readonly ts: number;
+  readonly prevHash: string | null;
+}
+
+export interface ListEventsResult {
+  readonly events: AuditEventView[];
+  readonly hasMore: boolean;
+  readonly nextAfterSeq: number | null;
+}
+
 export type {
   MessageHistoryParams,
   TaskAwardParams,
   TaskBidParams,
   TaskCancelParams,
+  TaskClaimParams,
   TaskCompleteParams,
   TaskFailParams,
   TaskProgressParams,

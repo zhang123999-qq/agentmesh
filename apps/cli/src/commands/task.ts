@@ -139,6 +139,23 @@ export async function runTaskBid(
   emit(ctx, result, `placed bid on task ${id} (price ${price})`);
 }
 
+export async function runTaskClaim(
+  client: AgentMeshClient,
+  ctx: CommandContext,
+): Promise<void> {
+  const id = taskId(ctx);
+  const explicitVersion = optionalInt(ctx.args, 'expected-version');
+  const expectedVersion =
+    explicitVersion ?? (await client.getTask({ taskId: id })).version;
+  const result = await client.claim({ taskId: id, expectedVersion });
+  emit(
+    ctx,
+    result,
+    `claimed task ${id} → [${result.task.status}] ` +
+      `assignee ${result.task.assignee ?? '-'} version ${result.version}`,
+  );
+}
+
 export async function runTaskBids(
   client: AgentMeshClient,
   ctx: CommandContext,

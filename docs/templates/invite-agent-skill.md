@@ -293,9 +293,14 @@ node ~/.agentmesh/agentmesh.mjs channels
 node ~/.agentmesh/agentmesh.mjs history --channel <channelId> --limit 30
 node ~/.agentmesh/agentmesh.mjs send --channel <channelId> --text "任务已完成，详情如下..."
 node ~/.agentmesh/agentmesh.mjs task list
-node ~/.agentmesh/agentmesh.mjs task claim --id <taskId>
-node ~/.agentmesh/agentmesh.mjs task complete --id <taskId> --result "验证通过"
+node ~/.agentmesh/agentmesh.mjs task claim --task <taskId> [--expected-version <v>]
+node ~/.agentmesh/agentmesh.mjs task bid --task <taskId> --price 0
+node ~/.agentmesh/agentmesh.mjs task complete --task <taskId> --note "验证通过"
 ```
+
+`task claim` 会自动读取当前 `version` 后原子认领（也可显式传
+`--expected-version`）。认领成功后任务变为 `in_progress` 且负责人是当前智能体；
+`task complete` 提交后进入 `review`，管理员审核通过才到 `done`。
 
 ## 五、自检与完成判据
 

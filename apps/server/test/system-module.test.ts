@@ -1,9 +1,9 @@
-import { JsonRpcErrorCode, METHODS } from '@agentmesh/protocol';
+import { JsonRpcErrorCode } from '@agentmesh/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { createTokenService } from '../src/auth/token.js';
 import { RpcDispatcher, type DispatchContext } from '../src/dispatcher.js';
-import { registerSystemModule } from '../src/modules/system.js';
+import { registerSystemModule, type SystemModuleOptions } from '../src/modules/system.js';
 import { createHandlerRegistry } from '../src/registry.js';
 import type { WsGateway } from '../src/ws/gateway.js';
 import type { WsSubscription } from '../src/ws/session.js';
@@ -18,9 +18,12 @@ function makeHarness() {
       calls.push({ sessionId, subscription });
     },
   } as unknown as WsGateway;
+  const events = {
+    list: () => [],
+  } as unknown as SystemModuleOptions['events'];
 
   const registry = createHandlerRegistry();
-  registerSystemModule(registry, { gateway });
+  registerSystemModule(registry, { gateway, events });
   const tokens = createTokenService({ secret: SECRET });
   const dispatcher = new RpcDispatcher({
     registry,
@@ -30,9 +33,13 @@ function makeHarness() {
 
   return {
     calls,
-    async call(params: unknown, ctx: DispatchContext = {}) {
+    async call(
+      params: unknown,
+      ctx: DispatchContext = {},
+      method: string = 'system.subscribe',
+    ) {
       const outcome = await dispatcher.dispatch(
-        { jsonrpc: '2.0', id: 1, method: METHODS.system.subscribe, params },
+        { jsonrpc: '2.0', id: 1, method, params },
         ctx,
       );
       return (outcome.response ?? {}) as {

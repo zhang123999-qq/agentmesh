@@ -49,6 +49,8 @@ export interface ListEventsOptions {
   workspaceId?: string;
   aggregateId?: string;
   type?: EventType;
+  /** Optional set filter; empty array means "no type filter". */
+  types?: readonly EventType[];
   /** Inclusive lower bound on the global seq. */
   fromSeq?: number;
   /** Inclusive upper bound on the global seq. */
@@ -240,6 +242,10 @@ export class EventsDao {
     if (options.type !== undefined) {
       where.push('type = ?');
       params.push(options.type);
+    }
+    if (options.types !== undefined && options.types.length > 0) {
+      where.push(`type IN (${options.types.map(() => '?').join(', ')})`);
+      params.push(...options.types);
     }
     if (options.fromSeq !== undefined) {
       where.push('seq >= ?');
