@@ -19,6 +19,11 @@ const config = {
     // The admin console is a WebSocket client; cleartext is governed by
     // network_security_config.xml, not by mixing content in the WebView.
     allowMixedContent: false,
+    // Release builds must never expose the WebView DevTools socket (it can be
+    // forwarded over adb and used to read localStorage credentials). Keep this
+    // explicit instead of relying on Capacitor's "debug only" default, and
+    // MainActivity additionally pins it from ApplicationInfo.FLAG_DEBUGGABLE.
+    webContentsDebuggingEnabled: false,
   },
 };
 

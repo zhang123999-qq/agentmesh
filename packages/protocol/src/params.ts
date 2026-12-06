@@ -639,6 +639,22 @@ export const agentDisableResultSchema = z.object({
 });
 export type AgentDisableResult = z.infer<typeof agentDisableResultSchema>;
 
+/** `agent.enable`: admin-only recovery for a disabled account. */
+export const agentEnableParamsSchema = z.object({
+  agentId: z.string().min(1),
+});
+export type AgentEnableParams = z.infer<typeof agentEnableParamsSchema>;
+
+export const agentEnableResultSchema = z.object({
+  enabled: z.literal(true),
+  agentId: z.string().min(1),
+  /** When the account had been suspended (preserved for the audit reply). */
+  previousDisabledAt: z.number().int().nonnegative(),
+  /** Epoch ms of the recovery. */
+  enabledAt: z.number().int().nonnegative(),
+});
+export type AgentEnableResult = z.infer<typeof agentEnableResultSchema>;
+
 /** `agent.delete`: admin-only physical cleanup of a disabled account. */
 export const agentDeleteParamsSchema = z.object({
   agentId: z.string().min(1),

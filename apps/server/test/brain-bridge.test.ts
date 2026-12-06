@@ -54,6 +54,39 @@ writeFileSync(
   ].join('\n'),
 );
 
+/** Writes one assistant line with mentions, so the output guard can be tested. */
+function mentionRunner(name: string, text: string): string {
+  const file = join(dir, name);
+  writeFileSync(
+    file,
+    `process.stdout.write(${JSON.stringify(
+      `${JSON.stringify({ type: 'text', text })}\n`,
+    )});`,
+  );
+  return file;
+}
+
+const strayMentionRunner = mentionRunner(
+  'stray-mention-runner.mjs',
+  '收到，@peer-bot 请继续处理；我自己 @bot 也会回显。\n',
+);
+const handoffMentionRunner = mentionRunner(
+  'handoff-mention-runner.mjs',
+  '移交给 @peer-bot 处理。\nhandoff-depth: 1/3\n',
+);
+
+const depthAwareRunner = join(dir, 'depth-aware-runner.mjs');
+writeFileSync(
+  depthAwareRunner,
+  [
+    "const prompt = process.argv.at(-1) ?? '';",
+    "const text = prompt.includes('Current depth: 3/3')",
+    "  ? '收尾完成\\n'",
+    "  : '移交给 @peer-bot 处理。\\nhandoff-depth: 1/3\\n';",
+    "process.stdout.write(JSON.stringify({ type: 'text', text }) + '\\n');",
+  ].join('\n'),
+);
+
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const bridge = fileURLToPath(new URL('../assets/brain-bridge.mjs', import.meta.url));
@@ -182,6 +215,44 @@ describe('standard brain bridge', () => {
     ]);
     expect(stdout).not.toContain('[channels]');
     expect(stdout).not.toContain('[INFO]');
+  });
+
+  it('strips stray peer and self mentions from the final reply by default', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([strayMentionRunner]),
+    });
+
+    const [event] = jsonLines(stdout);
+    expect(event?.text).toContain('收到');
+    expect(event?.text).toContain('请继续处理');
+    expect(event?.text).not.toContain('@peer-bot');
+    expect(event?.text).not.toContain('@bot');
+  });
+
+  it('keeps exactly one handoff mention below depth 3', () => {
+    const stdout = run({
+      AGENTMESH_BRAIN_CMD: process.execPath,
+      AGENTMESH_BRAIN_ARGS: JSON.stringify([handoffMentionRunner]),
+    });
+
+    const [event] = jsonLines(stdout);
+    expect(event?.text).toContain('@peer-bot');
+    expect(event?.text).toContain('handoff-depth: 1/3');
+  });
+
+  it('strips every mention once the incoming chain is already at 3/3', () => {
+    const stdout = run(
+      {
+        AGENTMESH_BRAIN_CMD: process.execPath,
+        AGENTMESH_BRAIN_ARGS: JSON.stringify([depthAwareRunner]),
+      },
+      { ...input, text: '@bot 收尾\nhandoff-depth: 3/3' },
+    );
+
+    const [event] = jsonLines(stdout);
+    expect(event?.text).not.toContain('@peer-bot');
+    expect(event?.text).toContain('收尾');
   });
 
   it('discards all child stdout and prints structured diagnostics on non-zero exit', () => {

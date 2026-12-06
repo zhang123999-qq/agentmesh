@@ -51,6 +51,7 @@ describe('agent row actions', () => {
         signedInAs: options.signedInAs ?? 'agt_admin',
         isAdmin: options.isAdmin ?? true,
         onReset: () => {},
+        onEnable: () => {},
         onDisable: () => {},
         onDelete: () => {},
       }),
@@ -64,11 +65,18 @@ describe('agent row actions', () => {
     expect(html).not.toContain('>删除</button>');
   });
 
-  it('shows delete for a disabled non-self account', () => {
+  it('shows delete + enable for a disabled non-self account', () => {
     const html = renderActions(row({ disabledAt: 1 }));
     expect(html).toContain('重置密钥');
+    expect(html).toContain('>启用</button>');
     expect(html).toContain('>删除</button>');
     expect(html).not.toContain('>停用</button>');
+  });
+
+  it('hides enable from a non-admin even when the account is disabled', () => {
+    const nonAdmin = renderActions(row({ disabledAt: 1 }), { isAdmin: false });
+    expect(nonAdmin).not.toContain('>启用</button>');
+    expect(nonAdmin).not.toContain('>删除</button>');
   });
 
   it('never offers self-delete or non-admin delete', () => {

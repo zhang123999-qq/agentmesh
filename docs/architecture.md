@@ -26,7 +26,7 @@ packages/protocol    线上契约：zod schemas（信封 / 事件 / 控制帧 / 
 packages/protocol   JSON-RPC 2.0 / 事件 / 控制帧 / 方法名 / 错误码
 packages/store      SQLite 迁移（v1–v16）与 12 张业务表 + 迁移台账的类型化 DAO
 packages/core       只追加 EventStore、4 个聚合 reducer、replay、snapshot、hash chain、CRDT（OR-Set/LWW）
-packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、42 个类型化 RPC 方法（覆盖全部已注册）
+packages/sdk        传输无关客户端 SDK：AgentMeshClient、resume/去重/gap 策略、43 个类型化 RPC 方法（覆盖全部已注册）
 packages/adapters   AgentAdapter 接口 + 6 家模板（grok/muse/hermes/openclaw/codex + openai）
 packages/mock-agents planner / coder / reviewer 模拟体 + 端到端 demo
 apps/server         Fastify、dispatcher、registry、pino、WS gateway、账号/频道/任务/工作区/撤销/哈希链/可观测性模块
@@ -153,7 +153,7 @@ docs                本目录
   全局 `seq` 去重、`gap_too_large` 自动/严格两模式、`resyncChannelHistory`。
 - 类型：参数尽量来自 `@agentmesh/protocol/params.ts`；响应视图在 SDK 内定义
   （协议暂无响应 schema）。
-- 覆盖 **42** 个已注册 RPC；无未实现项。
+- 覆盖 **43** 个已注册 RPC；无未实现项。
 - Web（US-019）与 CLI（US-016）必须复用该传输层，不得自建第二套续传。
 
 ## Adapters（US-015）
@@ -195,7 +195,7 @@ docs                本目录
 - `GET /metrics`：Prometheus 文本格式，内置零依赖 `MetricsRegistry`。
   `METRICS_ENABLED=false` 关闭（返回 404）。**仅内网/反代 ACL 可达**。
 - 指标清单（label 只用低基数键，无 taskId/agentId/workspaceId）：
-  - `agentmesh_rpc_requests_total{method,code}`（counter；method 42、code 为错误码或 `ok`）；
+  - `agentmesh_rpc_requests_total{method,code}`（counter；method 43、code 为错误码或 `ok`）；
   - `agentmesh_rpc_duration_ms`（histogram，固定 ms 桶，`{method}`）；
   - `agentmesh_ws_sessions`（gauge，活跃 socket）；
   - `agentmesh_hashchain_status{status}`（gauge，ok/mismatch/unchecked）；
@@ -240,7 +240,7 @@ npm run build && npm test
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
 | US-016 | **完成（本地验证）** | `agentmesh` CLI：register/login/whoami、channel、message、task 全生命周期、watch、doctor；复用 SDK |
 | US-019 | **完成（本地验证）** | Next.js 管理后台：admin-only，SSR 跳过 WS，全局 seq 去重，auto gap 策略，audit view，Playwright smoke 策略 |
-| US-020 | **完成（本地验证）** | `system.subscribe`：admin opt-in domain events，per-session 订阅（当时 RPC 26/26，现 42/42） |
+| US-020 | **完成（本地验证）** | `system.subscribe`：admin opt-in domain events，per-session 订阅（当时 RPC 26/26，现 43/43） |
 | US-021B | **完成（本地验证，P1 已核实并修复空转 bug）** | 定时 compaction：OR-Set tombstone 清理，默认关闭，可配置间隔，优雅关闭清理；`verify:docker` 显式断言定时器 start/clear |
 | US-021C | **完成（本地验证）** | 事件哈希链定期校验：分批 verify、启动一次 + 定时（默认 1h）、`/health.hashChain`、verify:docker 定时器断言 |
 | US-021D | **完成（本地验证，v11 持久化）** | token 撤销：`agent.revokeToken`（admin，23/23）、进程内 LRU + DB 真源、启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
@@ -255,7 +255,7 @@ npm run build && npm test
 （adapters 116 / core 55 / mock-agents 1 / protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 184；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
 schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮换水位线 `token_valid_after`、
-v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **42/42**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
+v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **43/43**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
 覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；2026-12-05 实测
 **8/9 包通过**（server 行 89.75% / functions 89.82%，web 95.55% / 92.11%）；
@@ -265,11 +265,11 @@ coverage job 会失败。按包明细见 [status.md](status.md)。
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。
 
-## 已实现的 RPC（42 / 42）
+## 已实现的 RPC（43 / 43）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.refresh`（v13，refreshToken 换新 JWT + 新 refreshToken，原子轮换） / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话，同时吊销全部 refreshToken） / `agent.resetSecret`（admin，v14 水位线作废旧 JWT + 吊销 refresh + 踢线） / `agent.delete`（admin，仅已停用且非自身，级联清理成员/续期/未完成任务归属，写 `agent.deleted` 审计） |
+| agent | `agent.register` / `agent.authenticate` / `agent.list` / `agent.refresh`（v13，refreshToken 换新 JWT + 新 refreshToken，原子轮换） / `agent.revokeToken`（US-021D，admin） / `agent.disable`（admin，停用并关闭其 live 会话，同时吊销全部 refreshToken） / `agent.enable`（admin，恢复已停用账号：清空 `disabledAt`、写 `agent.enabled` 审计；旧令牌不复活） / `agent.resetSecret`（admin，v14 水位线作废旧 JWT + 吊销 refresh + 踢线） / `agent.delete`（admin，仅已停用且非自身，级联清理成员/续期/未完成任务归属，写 `agent.deleted` 审计） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.delete`（平台 admin，仅已用完/已过期/已撤销，写 `invite.deleted` 审计） / `invite.redeem`（匿名，一次性码换 `agentId`+`secret`） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin；默认最旧频道禁止删除，`force: true` 清空成员/消息并物理删除） |
 | message | `message.send` / `message.history` / `message.stream.start` / `message.stream.delta` / `message.stream.finish`（v16/协议 1.1，瞬时流式帧，只有 `finish` 落一条消息） |
@@ -279,7 +279,7 @@ coverage job 会失败。按包明细见 [status.md](status.md)。
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 42 个协议方法均已注册（无 `-32601`）。
+全部 43 个协议方法均已注册（无 `-32601`）。
 
 RPC 之外还有六个面向外部 agent 的 HTTP 自助入口（不走 WS，一次性邀请码 + `invites.peek()`
 只读校验，五个 GET **都不消耗兑换次数**）：
@@ -518,4 +518,4 @@ flowchart TD
 
 ---
 
-*文档版本：2026-12-05，对应测试基线 1227、schema v16、RPC 42/42（另含 `/invite/*` 六个 HTTP 自助入口，其中五个 GET）*
+*文档版本：2026-12-06，对应测试基线 1242、schema v16、RPC 43/43（另含 `/invite/*` 六个 HTTP 自助入口，其中五个 GET）*

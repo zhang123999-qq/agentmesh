@@ -48,6 +48,13 @@ interface Harness {
   tokens: TokenService;
   service: ChannelsService;
   fanoutCalls: FanoutCall[];
+  mentionGuards: Array<{
+    channelId: string;
+    senderId: string;
+    parentMessageId: string;
+    depth: number;
+    removed: number;
+  }>;
   call: (method: string, params?: unknown, ctx?: DispatchContext) => Promise<DispatchOutcome>;
   register: (name: string, role?: 'admin' | 'agent' | 'observer') => Promise<{
     agentId: string;
@@ -63,6 +70,7 @@ function makeHarness(): Harness {
   const tokens = createTokenService({ secret: SECRET, clock: () => now });
   const registry = createHandlerRegistry();
   const fanoutCalls: FanoutCall[] = [];
+  const mentionGuards: Harness['mentionGuards'] = [];
   let counter = 0;
   const nextId = (kind: 'channel' | 'message'): string => {
     counter += 1;
@@ -98,6 +106,9 @@ function makeHarness(): Harness {
       });
       return agentIds.length;
     },
+    onMentionGuard: (info) => {
+      mentionGuards.push(info);
+    },
   });
 
   const dispatcher = new RpcDispatcher({
@@ -116,6 +127,7 @@ function makeHarness(): Harness {
     tokens,
     service,
     fanoutCalls,
+    mentionGuards,
     call,
     register: async (name, role = 'agent') => {
       const registerOutcome = await call(METHODS.agent.register, {
@@ -521,6 +533,57 @@ describe('message.send', () => {
     expect(rows.map((row) => row.body)).toEqual(['one', 'two', 'three']);
     const eventSeqs = new Set(h.events.readFrom(1).map((event) => event.seq));
     for (const seq of seqs) expect(eventSeqs.has(seq)).toBe(true);
+  });
+
+  it('strips @ triggers at the third reply hop and records the guard', async () => {
+    const { h, alice, channelId } = await setup();
+    const root = resultOf<MessageResult>(
+      await h.call(METHODS.message.send, { channelId, body: 'start' }, { token: alice.token }),
+    );
+
+    const hop1 = h.service.appendAssistantMessage({
+      channelId,
+      senderId: alice.agentId,
+      body: 'hop one',
+      replyToMessageId: root.message.messageId,
+    });
+    const hop2 = h.service.appendAssistantMessage({
+      channelId,
+      senderId: alice.agentId,
+      body: 'hop two',
+      replyToMessageId: hop1.message.messageId,
+    });
+    const hop3 = h.service.appendAssistantMessage({
+      channelId,
+      senderId: alice.agentId,
+      body: '@bob 请继续处理',
+      replyToMessageId: hop2.message.messageId,
+    });
+
+    expect(hop3.message.body).toBe('bob 请继续处理');
+    expect(h.repos.messages.get(hop3.message.messageId)?.body).toBe('bob 请继续处理');
+    expect(h.mentionGuards).toEqual([
+      {
+        channelId,
+        senderId: alice.agentId,
+        parentMessageId: hop2.message.messageId,
+        depth: 3,
+        removed: 1,
+      },
+    ]);
+  });
+
+  it('strips every @ trigger when the body itself declares depth 3/3', async () => {
+    const { h, alice, channelId } = await setup();
+    const result = resultOf<MessageResult>(
+      await h.call(
+        METHODS.message.send,
+        { channelId, body: '@bob 收尾\nhandoff-depth: 3/3' },
+        { token: alice.token },
+      ),
+    );
+
+    expect(result.message.body).toBe('bob 收尾\nhandoff-depth: 3/3');
   });
 
   it('rejects a non-member with -32002 and writes nothing', async () => {

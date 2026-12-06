@@ -754,6 +754,7 @@ describe('HTTP transport wiring', () => {
       // P1: suspension + one-shot invites register alongside the account module.
       METHODS.agent.delete,
       METHODS.agent.disable,
+      METHODS.agent.enable,
       METHODS.agent.list,
       // v13: silent re-auth (refresh-token rotation).
       METHODS.agent.refresh,

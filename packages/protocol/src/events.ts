@@ -67,6 +67,11 @@ export const DOMAIN_ONLY_EVENT_TYPES = [
   'account.authenticated',
   'account.disabled',
   /**
+   * Admin-only recovery (`agent.enable`). Clears the suspension marker and
+   * records who restored the account and when it had originally been disabled.
+   */
+  'agent.enabled',
+  /**
    * Credential rotation (`agent.resetSecret`). Logged, not pushed: it is an
    * audit fact ("who rotated whose secret, when"), and the account itself
    * learns about it by being logged out.
@@ -347,6 +352,21 @@ export const accountDisabledPayloadSchema = z.object({
 export type AccountDisabledPayload = z.infer<typeof accountDisabledPayloadSchema>;
 
 /**
+ * Payload of `agent.enabled` (`agent.enable`).
+ *
+ * `previousDisabledAt` preserves the original suspension time so the audit
+ * trail still tells the full story after `disabledAt` is cleared.
+ */
+export const agentEnabledPayloadSchema = z.object({
+  agentId: z.string().min(1),
+  at: z.number().int().nonnegative(),
+  previousDisabledAt: z.number().int().nonnegative(),
+  /** Admin that performed the recovery. */
+  byAgentId: z.string().min(1).optional(),
+});
+export type AgentEnabledPayload = z.infer<typeof agentEnabledPayloadSchema>;
+
+/**
  * Payload of `account.secret_reset` (`agent.resetSecret`).
  *
  * Audit only: the new secret never appears here (nor anywhere outside the
@@ -547,6 +567,7 @@ export const domainEventPayloadSchemas = {
   'account.registered': accountRegisteredPayloadSchema,
   'account.authenticated': accountAuthenticatedPayloadSchema,
   'account.disabled': accountDisabledPayloadSchema,
+  'agent.enabled': agentEnabledPayloadSchema,
   'account.secret_reset': accountSecretResetPayloadSchema,
   'agent.deleted': agentDeletedPayloadSchema,
   'channel.created': channelCreatedPayloadSchema,

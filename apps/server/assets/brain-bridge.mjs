@@ -89,6 +89,57 @@ function stripMention(text, name, agentId) {
   return output.trim();
 }
 
+/**
+ * Agent handles are ASCII names/ids, so a mention is "@" plus an ASCII token
+ * that is not glued to an email local part (`foo@bar.com` never matches).
+ */
+const MENTION_PATTERN = /(^|[^A-Za-z0-9._%+-])@([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?![A-Za-z0-9_-])/g;
+
+/**
+ * Final-output guard: a model must not accidentally echo an `@peer` and wake
+ * another agent. An explicit handoff (the body carries `handoff-depth: N/3`)
+ * keeps exactly one mention while the chain depth is below 3; every other
+ * mention — including the agent's own name — is stripped. At 3/3 all mentions
+ * are stripped, so the chain cannot grow to a fourth hop.
+ *
+ * Returns the sanitized text plus how many mentions were removed, so the
+ * bridge can leave an audit line on stderr.
+ */
+function sanitizeMentions(text, payload, inputDepth) {
+  const raw = String(text ?? '');
+  const outputDepthMatch = /handoff-depth\s*:\s*(\d+)\s*\/\s*3/i.exec(raw);
+  const outputDepth = outputDepthMatch ? Number(outputDepthMatch[1]) : undefined;
+  const handoffAllowed =
+    inputDepth < 3 &&
+    outputDepth !== undefined &&
+    outputDepth > inputDepth &&
+    outputDepth <= 3;
+
+  const own = new Set(
+    [payload.agentName, payload.agentId]
+      .filter((value) => typeof value === 'string' && value.length > 0)
+      .map((value) => value.toLowerCase()),
+  );
+
+  let keptPeerMention = false;
+  let removed = 0;
+  const output = raw.replace(MENTION_PATTERN, (match, prefix, handle) => {
+    const key = String(handle).toLowerCase();
+    if (own.has(key)) {
+      removed += 1;
+      return `${prefix}${handle}`;
+    }
+    if (handoffAllowed && !keptPeerMention) {
+      keptPeerMention = true;
+      return match;
+    }
+    removed += 1;
+    return `${prefix}${handle}`;
+  });
+
+  return { text: output, removed };
+}
+
 function tokenizeArgs(raw) {
   const tokens = [];
   let current = '';
@@ -395,6 +446,23 @@ child.on('close', (code, signal) => {
       exitCode: code,
       signal,
     });
+  }
+
+  // The model's output is the last place a loop can start: strip stray
+  // `@peer` mentions before the listener ever sends the reply back.
+  const inputTask = stripMention(payload.text, payload.agentName, payload.agentId);
+  const inputDepthMatch = /handoff-depth\s*:\s*(\d+)\s*\/\s*3/i.exec(inputTask);
+  const inputDepth = inputDepthMatch ? Math.min(3, Number(inputDepthMatch[1])) : 0;
+  let removedMentions = 0;
+  for (const event of events) {
+    if (event.type !== 'text' && event.type !== 'text_delta') continue;
+    if (typeof event.text !== 'string') continue;
+    const guarded = sanitizeMentions(event.text, payload, inputDepth);
+    event.text = guarded.text;
+    removedMentions += guarded.removed;
+  }
+  if (removedMentions > 0) {
+    log(`mention guard stripped ${removedMentions} mention(s) from the final reply`);
   }
 
   for (const event of events) {

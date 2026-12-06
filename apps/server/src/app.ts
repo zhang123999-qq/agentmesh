@@ -510,6 +510,13 @@ export function buildServer(options: BuildServerOptions = {}): FastifyInstance {
           gateway === undefined
             ? () => 0
             : (event, agentIds) => gateway.publishEventToAgents(event, agentIds),
+        onMentionGuard: (info) => {
+          app.log.warn({
+            ...info,
+            msg: 'message.mention_guard',
+            reason: 'mention_chain_depth_exceeded',
+          });
+        },
         ...options.channels,
       }),
     );

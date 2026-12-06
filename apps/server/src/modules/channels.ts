@@ -123,6 +123,17 @@ export interface ChannelsModuleOptions {
   readonly idFactory?: (kind: 'channel' | 'message') => string;
   /** Injectable clock for deterministic timestamps. */
   readonly clock?: () => number;
+  /**
+   * Audit hook for the server-side `@` chain guard. Called when a reply at or
+   * beyond the 3-hop limit had its mention triggers stripped.
+   */
+  readonly onMentionGuard?: (info: {
+    readonly channelId: string;
+    readonly senderId: string;
+    readonly parentMessageId: string;
+    readonly depth: number;
+    readonly removed: number;
+  }) => void;
 }
 
 /** Wire shape of a channel (always includes the member list). */
@@ -242,6 +253,42 @@ function toMessageView(row: {
     createdAt: row.createdAt,
     ...(row.toolCalls === undefined ? {} : { toolCalls: row.toolCalls }),
   };
+}
+
+// ---------------------------------------------------------------------------
+// `@` chain guard
+// ---------------------------------------------------------------------------
+
+/** Maximum number of cross-agent hops a single source message may trigger. */
+const MENTION_CHAIN_LIMIT = 3;
+
+/**
+ * ASCII agent handles only. The prefix excludes email local parts, so
+ * `foo@bar.com` is never mistaken for a mention.
+ */
+const MENTION_PATTERN =
+  /(^|[^A-Za-z0-9._%+-])@([A-Za-z0-9][A-Za-z0-9_.-]{0,63})(?![A-Za-z0-9_-])/g;
+
+/** Read `handoff-depth: N/3` from a body; `undefined` when absent/malformed. */
+function handoffDepthOf(body: string): number | undefined {
+  const match = /handoff-depth\s*:\s*(\d+)\s*\/\s*3/i.exec(body);
+  if (match === null) return undefined;
+  const depth = Number(match[1]);
+  return Number.isFinite(depth) ? depth : undefined;
+}
+
+/**
+ * Remove only the `@` trigger, keeping the handle as plain text. The next
+ * listener therefore cannot wake an agent, while the human still sees who was
+ * named.
+ */
+function stripMentionTriggers(body: string): { body: string; removed: number } {
+  let removed = 0;
+  const output = body.replace(MENTION_PATTERN, (_match, prefix: string, handle: string) => {
+    removed += 1;
+    return `${prefix}${handle}`;
+  });
+  return { body: output, removed };
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +489,7 @@ export class ChannelsService {
   readonly #fanout?: ChannelFanout;
   readonly #idFactory: (kind: 'channel' | 'message') => string;
   readonly #clock: () => number;
+  readonly #onMentionGuard?: ChannelsModuleOptions['onMentionGuard'];
 
   constructor(options: ChannelsModuleOptions) {
     this.#db = options.db;
@@ -454,6 +502,7 @@ export class ChannelsService {
       options.idFactory ??
       ((kind) => `${kind === 'channel' ? 'chn' : 'msg'}_${randomUUID()}`);
     this.#clock = options.clock ?? (() => Date.now());
+    if (options.onMentionGuard !== undefined) this.#onMentionGuard = options.onMentionGuard;
     if (options.fanout !== undefined) this.#fanout = options.fanout;
   }
 
@@ -802,6 +851,76 @@ export class ChannelsService {
     );
   }
 
+  /**
+   * Reply-chain depth of `parentMessageId` in this channel (0 when the parent
+   * is a root message). The event log is the only durable place that carries
+   * `replyToMessageId` today, so rebuild the small id → parent map from it.
+   * The walk is capped: a corrupted/cyclic chain can never hang a send.
+   */
+  #replyDepth(parentMessageId: string, channelId: string, workspaceId: string): number {
+    const events = this.#events.loadAggregate(aggregateIdOf('channel', channelId), {
+      workspaceId,
+    });
+    const parentOf = new Map<string, string | undefined>();
+    for (const event of events) {
+      if (event.type !== 'message.created') continue;
+      const payload = event.payload as {
+        messageId?: unknown;
+        replyToMessageId?: unknown;
+      };
+      if (typeof payload.messageId !== 'string') continue;
+      parentOf.set(
+        payload.messageId,
+        typeof payload.replyToMessageId === 'string' ? payload.replyToMessageId : undefined,
+      );
+    }
+
+    let depth = 0;
+    let current: string | undefined = parentMessageId;
+    const seen = new Set<string>();
+    while (current !== undefined && depth < 64) {
+      if (seen.has(current)) break;
+      seen.add(current);
+      const parent = parentOf.get(current);
+      if (parent === undefined) break;
+      depth += 1;
+      current = parent;
+    }
+    return depth;
+  }
+
+  /**
+   * Server-side loop brake: at 3 hops a cross-agent `@` chain is deep enough.
+   * The `@` trigger is removed (the name stays readable), and the caller gets
+   * an audit callback. Returns the possibly rewritten body.
+   */
+  #guardMentions(
+    body: string,
+    input: { readonly channelId: string; readonly senderId: string },
+    replyToMessageId: string | undefined,
+    workspaceId: string,
+  ): { readonly body: string; readonly depth: number; readonly removed: number } {
+    const inlineDepth = handoffDepthOf(body);
+    const chainDepth =
+      replyToMessageId === undefined
+        ? 0
+        : this.#replyDepth(replyToMessageId, input.channelId, workspaceId) + 1;
+    const depth = Math.max(inlineDepth ?? 0, chainDepth);
+    if (depth < MENTION_CHAIN_LIMIT) return { body, depth, removed: 0 };
+
+    const stripped = stripMentionTriggers(body);
+    if (stripped.removed > 0 && replyToMessageId !== undefined) {
+      this.#onMentionGuard?.({
+        channelId: input.channelId,
+        senderId: input.senderId,
+        parentMessageId: replyToMessageId,
+        depth,
+        removed: stripped.removed,
+      });
+    }
+    return { body: stripped.body, depth, removed: stripped.removed };
+  }
+
   /** Shared write path: append event, insert row, fan out after commit. */
   #persistMessage(
     input: {
@@ -816,6 +935,13 @@ export class ChannelsService {
   ): SendMessageResult {
     const createdAt = this.#clock();
     const messageId = this.#nextId('message');
+    const guarded = this.#guardMentions(
+      input.body,
+      { channelId: input.channelId, senderId: input.senderId },
+      input.replyToMessageId,
+      workspaceId,
+    );
+    const body = guarded.body;
 
     const persisted = withTransaction(this.#db, () => {
       const event = this.#events.append({
@@ -825,7 +951,7 @@ export class ChannelsService {
           messageId,
           channelId: input.channelId,
           senderId: input.senderId,
-          body: input.body,
+          body,
           createdAt,
           ...(input.replyToMessageId === undefined
             ? {}
@@ -843,7 +969,7 @@ export class ChannelsService {
         channelId: input.channelId,
         senderId: input.senderId,
         seq: event.seq,
-        body: input.body,
+        body,
         createdAt,
         workspaceId,
         ...(input.toolCalls === undefined ? {} : { toolCalls: input.toolCalls }),

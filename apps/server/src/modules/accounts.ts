@@ -47,6 +47,7 @@ import {
   ProtocolError,
   agentDeleteParamsSchema,
   agentDisableParamsSchema,
+  agentEnableParamsSchema,
   agentRefreshParamsSchema,
   agentResetSecretParamsSchema,
   isAccountRole,
@@ -1071,6 +1072,60 @@ export class AccountsService {
   }
 
   /**
+   * Restore a suspended account (`agent.enable`, admin-only).
+   *
+   * Clears `disabledAt` so the account can authenticate and refresh again.
+   * Refresh tokens revoked by {@link disable} stay dead: recovery restores the
+   * identity, not old sessions — the owner signs in with the secret once.
+   *
+   * Idempotency is intentionally rejected: enabling an already-active account
+   * is an `InvalidState` error, because a silent success would hide an operator
+   * mistake and make the audit trail ambiguous.
+   */
+  enable(
+    input: { readonly agentId: string },
+    actor: AuthContext,
+    workspaceId: string = this.#workspaceId,
+  ): { agentId: string; previousDisabledAt: number; enabledAt: number } {
+    requireRole({ auth: actor }, ADMIN_ROLES);
+    const target = this.#accounts.get(input.agentId, workspaceId);
+    if (target === undefined) {
+      throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+    }
+    if (target.disabledAt === null) {
+      throw new ProtocolError(
+        JsonRpcErrorCode.InvalidState,
+        'account is already enabled',
+        {
+          agentId: target.id,
+          reason: 'agent_not_disabled',
+        },
+      );
+    }
+
+    const previousDisabledAt = target.disabledAt;
+    const enabledAt = this.#clock();
+    withTransaction(this.#db, () => {
+      if (!this.#accounts.enable(target.id, target.workspaceId)) {
+        throw new ProtocolError(JsonRpcErrorCode.NotFound, 'account not found');
+      }
+      this.#events.append({
+        aggregateId: aggregateIdOf('account', target.id),
+        type: 'agent.enabled',
+        payload: {
+          agentId: target.id,
+          at: enabledAt,
+          previousDisabledAt,
+          byAgentId: actor.agentId,
+        },
+        ts: enabledAt,
+        workspaceId: target.workspaceId,
+      });
+    });
+    return { agentId: target.id, previousDisabledAt, enabledAt };
+  }
+
+  /**
    * Physically remove a disabled account (`agent.delete`, admin-only).
    *
    * Safety: an admin can never delete themselves (that would strand the last
@@ -1466,6 +1521,32 @@ export function registerAccountsModule(
       return { disabled: true as const, ...result };
     },
     { description: 'Suspend an account — blocks login, refresh and every request' },
+  );
+
+  registry.registerHandler(
+    METHODS.agent.enable,
+    async (ctx, params) => {
+      // Recovery is account-takeover-adjacent: only a platform admin may undo
+      // a suspension. Suspended tokens stay revoked by design.
+      const auth = requireRole(ctx, ADMIN_ROLES);
+      const parsed = agentEnableParamsSchema.safeParse(params);
+      if (!parsed.success) {
+        throw new ProtocolError(
+          JsonRpcErrorCode.InvalidParams,
+          'agent.enable params invalid',
+          { issues: parsed.error.issues },
+        );
+      }
+      const result = service.enable(parsed.data, auth, ctx.workspaceId);
+      ctx.logger.info({
+        agentId: result.agentId,
+        byAgentId: auth.agentId,
+        previousDisabledAt: result.previousDisabledAt,
+        msg: 'agent.enabled',
+      });
+      return { enabled: true as const, ...result };
+    },
+    { description: 'Restore a disabled account (admin-only recovery)' },
   );
 
   registry.registerHandler(

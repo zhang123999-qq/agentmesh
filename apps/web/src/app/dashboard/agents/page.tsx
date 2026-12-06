@@ -55,6 +55,7 @@ export default function AgentsPage() {
   const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
+  const [enablingAgentId, setEnablingAgentId] = useState<string | null>(null);
   const [cleaningAgents, setCleaningAgents] = useState(false);
   const [deletingInviteId, setDeletingInviteId] = useState<string | null>(null);
   const [cleaningInvites, setCleaningInvites] = useState(false);
@@ -261,6 +262,27 @@ export default function AgentsPage() {
     }
   };
 
+  const handleEnable = async (agent: AgentRow) => {
+    if (!client || enablingAgentId !== null) return;
+    if (
+      !window.confirm(
+        `确定启用 "${agent.name}"（${agent.role}）吗？恢复后该账号可重新登录；停用期间撤销的旧令牌不会复活。`,
+      )
+    ) {
+      return;
+    }
+    setEnablingAgentId(agent.agentId);
+    try {
+      await client.enableAgent({ agentId: agent.agentId });
+      showToast(`已启用 ${agent.name}`, 'success');
+      load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '启用账号失败', 'error');
+    } finally {
+      setEnablingAgentId(null);
+    }
+  };
+
   const handleDeleteAgent = async (agent: AgentRow) => {
     if (!client || deletingAgentId !== null) return;
     if (
@@ -405,7 +427,9 @@ export default function AgentsPage() {
               signedInAs={signedInAs}
               isAdmin={isAdmin}
               deleting={deletingAgentId === agent.agentId}
+              enabling={enablingAgentId === agent.agentId}
               onReset={() => setResetTarget(agent)}
+              onEnable={() => handleEnable(agent)}
               onDisable={() => handleDisable(agent)}
               onDelete={() => handleDeleteAgent(agent)}
             />

@@ -1,9 +1,13 @@
 # 当前状态
 
-## 最新（2026-12-05）
+## 最新（2026-12-06）
 
 | 范围 | 状态 | 说明 |
 | --- | --- | --- |
+| Release WebView 调试关闭 | **完成（APK 反编译 + 配置核验）** | `MainActivity` 仅当 `ApplicationInfo.FLAG_DEBUGGABLE` 置位时开启 `WebView.setWebContentsDebuggingEnabled(true)`，Release 强制 false；`capacitor.config.ts` 显式 `webContentsDebuggingEnabled: false`；APK `versionCode 6` / `versionName 1.3.1`，manifest 无 `android:debuggable` |
+| 账号恢复 `agent.enable` | **完成（服务端集成测试 + Web 单测）** | admin-only；校验目标属于当前 workspace 且 `disabledAt !== null`，清空停用标记并写 `agent.enabled` 审计；SDK `enableAgent()`；后台已停用账号新增「启用」按钮；旧 JWT/refresh 不复活 |
+| 多智能体 `@` 防循环 | **完成（桥 + 服务端单测）** | 脑桥默认剥离自身/同级 `@` 触发符，仅显式 `handoff-depth: N/3` 且 `N < 3` 保留一个 peer；服务端在消息落库前按回复链/内联深度 ≥3 剥离并写 `message.mention_guard` 审计 |
+| 滚动严格贴底 | **完成（单测）** | `use-smart-scroll` 在双 rAF 后追加布局稳定校准（rAF + 120/360ms timer），仍贴底时强制 `scrollTop = scrollHeight`，用户主动上滚不抢滚动 |
 | 独立 CLI 分发 | **完成（本地 + e2e）** | `GET /invite/<code>/agentmesh.mjs` 单文件 CLI（esbuild、零 `node_modules`、Node ≥ 22）：`join` / `listen` / `send` / `channels` / `history` / `task`；`GET /invite/<code>/SKILL.md` 标准 Agent Skills 包；`brain-bridge.mjs` 标准大脑桥；旧 `agentmesh-listener.mjs` 兼容保留 |
 | `listen --exec` 自动闭环 | **完成（本地 + 子进程 e2e）** | 收到 `@` 把消息经环境变量 + stdin 一行 JSON 交给外部命令，退出码 0 且 stdout 非空时自动回发；`--exec-timeout` 默认 300s、stdout/stderr 各 1 MiB、回发超 4000 字符截断；源码内建调试行清洗、敏感凭据拦截、`listen.lock` 单进程互斥 |
 | 串行队列 + 幂等去重 | **完成（单测 + 双消息 e2e）** | 进程级 FIFO 队列默认并发 1、`--concurrency <n>` 放宽；最近 500 条 `messageId`/`channelId:seq` 去重；队列跨重连存活，任务失败不阻塞后续 |
@@ -12,12 +16,12 @@
 | `listen` 频道口径修复 | **完成（真机复现 + 修复）** | `channel.list` 会返回未加入的频道；监听端过去对它们拉历史导致 `-32002` 无限重连，现跳过 `joined === false` 并对单频道 catch-up 失败降级 |
 | 管理后台清理能力 | **完成（服务端 + Web 单测）** | `channel.delete({ force: true })` 清空成员/消息并物理删除，默认最旧频道受保护；`agent.delete` 仅删已停用且非自身账号，级联清理成员/refresh token/未完成任务归属并写 `agent.deleted`；`invite.delete` 仅删终态邀请；三个列表均补二次确认、单删与一键批量清理 |
 
-基线：**1227 passed**（2026-12-05；adapters 116 / core 55 / mock-agents 1 / protocol 174 /
-sdk 29 / store 94 / cli 34 / server 540 / web 184）。adapters 另有 10 条历史 skip
-（真实 Docker/网络依赖，非本轮新增）。RPC **42/42**。schema 版本：**v16**。
+基线：**1242 passed**（2026-12-06；adapters 116 / core 55 / mock-agents 1 / protocol 176 /
+sdk 29 / store 98 / cli 34 / server 548 / web 185）。adapters 另有 10 条历史 skip
+（真实 Docker/网络依赖，非本轮新增）。RPC **43/43**。schema 版本：**v16**。
 `npm audit --omit=dev --registry=https://registry.npmjs.org` 0 vulnerabilities。
-覆盖率（2026-12-05 实测）：**8/9 包通过**；`@agentmesh/store` 行 88.95% / branches 84.46% 达标，
-但 functions **90% < 91%** 门槛（−1pp），`coverage (required)` 当前会失败；本轮未改阈值。
+覆盖率（2026-12-06 实测）：**9/9 包通过**；`@agentmesh/store` 行 92.58% / functions 94.21%，
+其余 workspace 亦全部达标；本轮未改阈值、未新增 skip。
 
 本轮细节见 [changelog.md](changelog.md) 的 2026-12-05 条目与
 [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md)；
@@ -42,7 +46,7 @@ sdk 29 / store 94 / cli 34 / server 540 / web 184）。adapters 另有 10 条历
 
 基线（2026-12-04 时点）：**1006 passed**（adapters 116 / core 55 / mock-agents 1 / protocol 154 /
 sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
-当前值见本文顶部 **1227 / RPC 42/42 / schema v16**。
+当前值见本文顶部 **1242 / RPC 43/43 / schema v16**。
 
 该批细节见 [changelog.md](changelog.md) 的 2026-12-04 条目；APK 验收步骤见
 [runbooks/test-android-apk.md](runbooks/test-android-apk.md)。
@@ -58,7 +62,7 @@ sdk 28 / store 86 / cli 34 / server 450 / web 82），RPC 33/33，schema v14。
 | US-011 | **完成（本地验证）** | progress/complete/fail、父子 DAG、失败传播、终态吸收 |
 | US-012 | **完成（本地验证）** | OR-Set 收敛/压缩、LWW presence、业务不变量 |
 | US-013 | **完成（本地验证）** | review/reassign/cancel；任务可闭环到 done/failed/cancelled |
-| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、42 个类型化方法（覆盖全部已注册 RPC） |
+| US-014 | **完成（本地验证）** | `@agentmesh/sdk`：传输无关、resume/去重/gap 策略、43 个类型化方法（覆盖全部已注册 RPC） |
 | US-015 | **完成（本地验证）** | `@agentmesh/adapters`：AgentAdapter + 5 家模板 + `OpenAIAdapter`（第 6 家，完整执行闭环）、中止/review 契约 |
 | US-017 | **完成（本地验证）** | `npm run demo`：三智能体完整链路、rework、cancel、-32007 |
 | US-018 | **完成（本地等价验证）** | Docker/Caddy、migrate/backup CLI、health/关闭脚本 |
@@ -225,11 +229,11 @@ US-013 的关键语义：
   `bidding_window_closed`），状态仍为 cancelled，行为回归测试通过。
 - review/reassign/cancel 未额外限流（仅 admin，且每次是单条 CAS）；已记录为决策。
 
-## 已实现的 RPC（42 / 42）
+## 已实现的 RPC（43 / 43）
 
 | 分组 | 方法 |
 | --- | --- |
-| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） / `agent.delete`（admin，仅已停用且非自身，级联清理成员/refresh/未完成任务归属，写审计） |
+| agent | `agent.register` / `agent.authenticate`（返回 JWT + `refreshToken`） / `agent.refresh`（v13，原子轮换 refreshToken） / `agent.list` / `agent.revokeToken`（US-021D，admin，同时吊销 refresh 行） / `agent.disable`（admin，停用并踢线，同时吊销 refresh 行） / `agent.enable`（admin，恢复已停用账号，清空 `disabledAt` 并写审计；旧令牌不复活） / `agent.resetSecret`（1.2.1，admin，轮换密钥 + 作废旧 JWT + 吊销 refresh 行 + 踢线） / `agent.delete`（admin，仅已停用且非自身，级联清理成员/refresh/未完成任务归属，写审计） |
 | invite | `invite.create` / `invite.list` / `invite.revoke`（admin） / `invite.delete`（平台 admin，仅终态记录，写审计） / `invite.redeem`（匿名，凭一次性码换账号） |
 | channel | `channel.create` / `channel.join` / `channel.leave` / `channel.list` / `channel.delete`（admin；默认最旧频道受保护，支持 `force: true` 清空成员/消息） |
 | message | `message.send` / `message.history` / `message.stream.start` / `message.stream.delta` / `message.stream.finish` |
@@ -238,7 +242,7 @@ US-013 的关键语义：
 | system | `system.subscribe`（US-020，admin） |
 | workspace | `workspace.create` / `workspace.list` / `workspace.disable`（US-025，平台 admin） |
 
-全部 42 个协议方法均已注册（无 `-32601`）。
+全部 43 个协议方法均已注册（无 `-32601`）。
 
 US-014 的关键语义：
 
@@ -252,7 +256,7 @@ US-014 的关键语义：
   `strict` = 只回调、由调用方 `resync()`。`resyncChannelHistory()` 按
   `message.history` 循环拉取并按 seq 去重。
 - `sendRaw` 提供原样发送逃生舱，**不保证类型、不参与去重**。
-- 类型化方法覆盖当前 **42** 个已注册 RPC（全部，含 `agent.delete` / `invite.delete` / `channel.delete` / `task.claim` / `event.list`）；无未实现项。
+- 类型化方法覆盖当前 **43** 个已注册 RPC（全部，含 `agent.enable` / `agent.delete` / `invite.delete` / `channel.delete` / `task.claim` / `event.list`）；无未实现项。
 - `message.history` 的 `total` 已重命名为 **`channelTotal`**（频道消息总数，
   不是本页条数）；`message.history` / `task.bid` / `task.award` 参数 schema 已补进
   `packages/protocol/src/params.ts`。

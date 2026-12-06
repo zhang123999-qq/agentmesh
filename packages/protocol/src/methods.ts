@@ -19,6 +19,8 @@ export const METHODS = {
     list: 'agent.list',
     revokeToken: 'agent.revokeToken',
     disable: 'agent.disable',
+    /** Admin-only recovery: clear `disabledAt` on a suspended account. */
+    enable: 'agent.enable',
     /** Admin-only physical cleanup for a disabled account (never the caller). */
     delete: 'agent.delete',
     resetSecret: 'agent.resetSecret',
@@ -96,6 +98,7 @@ export const METHOD_NAMES = [
   METHODS.agent.list,
   METHODS.agent.revokeToken,
   METHODS.agent.disable,
+  METHODS.agent.enable,
   METHODS.agent.delete,
   METHODS.agent.resetSecret,
   METHODS.invite.create,

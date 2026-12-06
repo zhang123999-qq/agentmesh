@@ -54,11 +54,16 @@ export function useSmartScroll(params: UseSmartScrollParams): UseSmartScrollResu
   const lastLatestRef = useRef<string | number | null>(null);
   const lastChannelRef = useRef<string | null>(channelId);
   const frameRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const scheduleScroll = useCallback((smooth: boolean) => {
     if (typeof requestAnimationFrame !== 'function') return;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     // One frame after commit is when the new bubble has a real height; a second
     // frame covers a late font/markdown reflow without visibly jumping.
     frameRef.current = requestAnimationFrame(() => {
@@ -72,9 +77,36 @@ export function useSmartScroll(params: UseSmartScrollParams): UseSmartScrollResu
         } else {
           element.scrollTop = element.scrollHeight;
         }
+
+        // Final calibration: the two rAFs cover React + markdown, but a durable
+        // card swapping in, a font swap or a late image can still leave a
+        // sub-pixel/tens-of-pixels gap (0.2px ~ 14px on Android). Once the
+        // layout has settled, snap exactly to the bottom — unless the reader
+        // deliberately scrolled away in the meantime.
+        const settle = () => {
+          settleTimerRef.current = null;
+          if (!stickRef.current) return;
+          const current = containerRef.current;
+          if (current === null) return;
+          current.scrollTop = current.scrollHeight;
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(settle);
+        }
+        settleTimerRef.current = setTimeout(settle, smooth ? 360 : 120);
       });
     });
   }, []);
+
+  useEffect(
+    () => () => {
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   /** Channel switch: drop the old badge and start at the newest row. */
   useIsomorphicLayoutEffect(() => {

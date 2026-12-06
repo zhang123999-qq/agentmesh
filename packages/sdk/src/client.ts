@@ -20,6 +20,8 @@ import {
   type AgentDeleteResult,
   type AgentDisableParams,
   type AgentDisableResult,
+  type AgentEnableParams,
+  type AgentEnableResult,
   type AgentResetSecretParams,
   type AgentResetSecretResult,
   type AgentRevokeTokenParams,
@@ -566,6 +568,17 @@ export class AgentMeshClient {
    */
   disableAgent(params: AgentDisableParams): Promise<AgentDisableResult> {
     return this.#request(METHODS.agent.disable, params);
+  }
+
+  /**
+   * Restore a disabled account (`agent.enable`, platform admin only).
+   *
+   * Clears the suspension marker so the account can authenticate again. Tokens
+   * revoked by `agent.disable` stay revoked: the owner must sign in with the
+   * account secret once after recovery.
+   */
+  enableAgent(params: AgentEnableParams): Promise<AgentEnableResult> {
+    return this.#request(METHODS.agent.enable, params);
   }
 
   /**

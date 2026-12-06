@@ -59,6 +59,16 @@ const DOMAIN_SAMPLES: Record<string, { base: Record<string, unknown>; optional: 
       reason: 'rotated after invite rollout',
     },
   },
+  'agent.enabled': {
+    base: {
+      agentId: 'agt_1',
+      at: 1700000000000,
+      previousDisabledAt: 1699999999000,
+    },
+    optional: {
+      byAgentId: 'agt_admin',
+    },
+  },
   'account.secret_reset': {
     base: {
       agentId: 'agt_1',

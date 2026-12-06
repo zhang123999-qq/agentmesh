@@ -2,6 +2,34 @@
 
 本记录从本地工作树开始，不包含 qwenpaw 容器侧的原始提交链。
 
+## 2026-12-06 — 安全/运维收敛（Release 调试关闭、agent.enable、@ 防循环、贴底 0px / 1242 基线）
+
+四项生产阻塞收敛，RPC 42 → **43**、domain-only 事件 16 → **17**，协议与 SDK 同步：
+
+- **Android Release 关闭 WebView 调试**：`MainActivity.onCreate` 在 `super` + EdgeToEdge 之后读取
+  `ApplicationInfo.FLAG_DEBUGGABLE`，仅 Debug 调 `WebView.setWebContentsDebuggingEnabled(true)`，
+  Release 强制 false；`capacitor.config.ts` 再显式写 `webContentsDebuggingEnabled: false`。
+  `versionCode` 5 → **6**、`versionName` 1.3.0 → **1.3.1**，正式签名重建 `app-release.apk`。
+- **`agent.enable`（admin-only 恢复）**：store 既有 `AccountsDao.enable` 清空 `disabled_at`；
+  新增参数/结果 schema、service 校验（同 workspace、必须 `disabledAt !== null`，否则
+  `InvalidState` + `reason: agent_not_disabled`）、`agent.enabled` 审计事件、SDK `enableAgent()`；
+  `/dashboard/agents` 已停用账号新增「启用」按钮并刷新列表。旧 JWT/refresh 不复活。
+- **多智能体 `@` 防循环**：`brain-bridge.mjs` 在输出最终正文前剥离自身/同级 mention，只有显式
+  `handoff-depth: N/3` 且 `N < 3` 才保留一个 peer；服务端 `ChannelsService` 按回复链深度
+  （最多回溯 64 层）与内联 depth 取最大值，`>= 3` 时仅去掉 `@` 触发符并回调
+  `message.mention_guard` 审计。普通 `message.send` 无 `replyToMessageId`，回退到内联 depth。
+- **滚动严格贴底**：`use-smart-scroll.ts` 在双 rAF 后追加布局稳定校准（rAF + 120/360ms timer），
+  仍处于贴底状态时强制 `scrollTop = scrollHeight`；用户主动上滚不抢滚动。
+- **覆盖率补齐**：新增 `packages/store/test/invites.test.ts`（`InvitesDao` 全方法）与
+  `apps/server/test/agent-enable.test.ts`，store functions 90% → **94.21%**，9/9 workspace 全绿；
+  未改 `vitest.config.ts` / `vitest.coverage.config.ts` 阈值，未新增 `.skip`。
+
+门禁：`npm test` **1242 passed / 10 skipped**（adapters 116 / core 55 / mock-agents 1 /
+protocol 176 / sdk 29 / store 98 / cli 34 / server 548 / web 185）、typecheck、lint、build 全通过，
+`npm audit --omit=dev --registry=https://registry.npmjs.org` **0 vulnerabilities**；静态前端以
+`NEXT_PUBLIC_WS_URL=wss://agentmesh.hujlekjdsa.eu.org/ws` 重建，`cap sync android` 后 Gradle
+`assembleRelease` 成功。
+
 ## 2026-12-05 — 邀请有效期输入框修复（整数小时 / 1227 基线）
 
 `/dashboard/agents`「生成邀请链接」的「有效期（小时）」此前是 `min={0.02}` + `step={1}`。

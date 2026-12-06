@@ -8,7 +8,9 @@ export interface AgentRowActionsProps {
   signedInAs: string | null;
   isAdmin?: boolean;
   deleting?: boolean;
+  enabling?: boolean;
   onReset: () => void;
+  onEnable: () => void;
   onDisable: () => void;
   onDelete: () => void;
 }
@@ -23,7 +25,9 @@ export function AgentRowActions({
   signedInAs,
   isAdmin = true,
   deleting = false,
+  enabling = false,
   onReset,
+  onEnable,
   onDisable,
   onDelete,
 }: AgentRowActionsProps) {
@@ -40,22 +44,36 @@ export function AgentRowActions({
         重置密钥
       </button>
       {agent.disabledAt != null ? (
-        canDeleteAgent(agent, signedInAs, isAdmin) ? (
-          <button
-            type="button"
-            className="btn btn-danger"
-            style={{ fontSize: 11, padding: '4px 8px' }}
-            disabled={deleting}
-            title="永久删除该已停用账号及其凭据；历史消息保留"
-            onClick={onDelete}
-          >
-            {deleting ? '删除中...' : '删除'}
-          </button>
-        ) : isSelf ? (
-          <span className="muted" style={{ fontSize: 11 }}>
-            当前账号
-          </span>
-        ) : null
+        <>
+          {isAdmin ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ fontSize: 11, padding: '4px 8px' }}
+              disabled={enabling}
+              title="恢复该账号；旧令牌不会复活，账号需重新登录一次"
+              onClick={onEnable}
+            >
+              {enabling ? '启用中...' : '启用'}
+            </button>
+          ) : null}
+          {canDeleteAgent(agent, signedInAs, isAdmin) ? (
+            <button
+              type="button"
+              className="btn btn-danger"
+              style={{ fontSize: 11, padding: '4px 8px' }}
+              disabled={deleting}
+              title="永久删除该已停用账号及其凭据；历史消息保留"
+              onClick={onDelete}
+            >
+              {deleting ? '删除中...' : '删除'}
+            </button>
+          ) : isSelf ? (
+            <span className="muted" style={{ fontSize: 11 }}>
+              当前账号
+            </span>
+          ) : null}
+        </>
       ) : isSelf ? (
         <span className="muted" style={{ fontSize: 11 }}>
           当前账号
