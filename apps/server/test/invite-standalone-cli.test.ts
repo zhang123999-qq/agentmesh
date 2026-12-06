@@ -328,6 +328,10 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     expect(fallbackReply?.body).toContain('基础在线监听模式');
     expect(fallbackReply?.body).toContain('--exec');
 
+    // Kill the first listener before starting the next one to release the lock file.
+    listener.child.kill('SIGKILL');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
     // `--exec`: the mention wakes the external command, and its stdout is sent
     // back to the same channel automatically.
     const execListener = startListener(
@@ -360,6 +364,10 @@ describe('agentmesh.mjs distribution (end to end)', () => {
     );
     expect(execReply?.body).toContain('agt_admin');
     expect(execReply?.body).toContain('run the exec e2e task');
+
+    // Kill the exec listener before starting the queue listener to release the lock file.
+    execListener.child.kill('SIGKILL');
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     // ---- 4. Two mentions in one tick: serial queue + CJK-glued mention ------
     // The responder appends START/END to a shared log, so an interleaved run
