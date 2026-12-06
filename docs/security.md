@@ -62,6 +62,13 @@
 
 ## 账号/频道/邀请删除（2026-12-05）
 
+## 账号恢复 `agent.enable`（2026-12-06）
+
+- **admin-only 恢复**：`agent.enable` 清空 `disabledAt` 并写 `agent.enabled` 审计事件。
+- **前置条件**：目标账号必须在当前 workspace 且 `disabledAt !== null`；否则 `-32003 agent_not_disabled` / `InvalidState`。
+- **旧令牌不复活**：停用期间签发的 JWT 与 refreshToken 均不复活，账号需用新 secret 重新 `agent.authenticate`。
+- SDK 暴露 `enableAgent()`；Web `/dashboard/agents` 已停用账号行新增「启用」按钮。
+
 - **物理删除，不做软删除/墓碑**：`agent.delete` 在一个 SQLite 事务内清理
   `channel_members`、`refresh_tokens`、未完成任务（`draft/open/bidding/awarded/in_progress/review`）的
   `assignee`，删除 `accounts` 行，保留历史 `messages` 与既有事件，并追加 `agent.deleted`

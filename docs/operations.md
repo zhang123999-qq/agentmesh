@@ -26,13 +26,15 @@ DB_PATH=data/agentmesh.db \
 
 `seed:admin` 没有 reset 模式。可选：
 
-1. 先用 `agent.resetSecret` 重置该账号密钥（若还能以另一个 admin 登录）；
-2. 若账号已无法使用且确定要放弃：先 `agent.disable`，再 `agent.delete` 物理删除，
+1. **恢复已停用账号**（推荐）：`agent.enable({ agentId })` —— admin-only，清空 `disabledAt` 并写 `agent.enabled` 审计；旧 JWT/refresh 不复活，需用新 secret 重新登录。
+2. 先用 `agent.resetSecret` 重置该账号密钥（若还能以另一个 admin 登录）；
+3. 若账号已无法使用且确定要放弃：先 `agent.disable`，再 `agent.delete` 物理删除，
    然后重新 `seed:admin` 同名创建；`agent.delete` 会清空未完成任务归属，但保留历史消息；
-3. 不要临时打开 `ALLOW_ADMIN_SELF_REGISTER` 作为恢复捷径。
+4. 不要临时打开 `ALLOW_ADMIN_SELF_REGISTER` 作为恢复捷径。
 
 > `agent.delete` 仅能删**已停用**且非当前登录的账号；平台 admin 也不能删除自己。
 > 删除前先备份数据库，审计事件 `agent.deleted` 不保存被删行内容。
+> `agent.enable` 仅恢复停用标记，**不复活旧令牌**；被恢复账号需用新 secret 走 `agent.authenticate`。
 
 ## 管理员轮换 / 停用账号
 

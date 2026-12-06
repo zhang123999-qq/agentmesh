@@ -8,8 +8,8 @@ TypeScript SDK 插件 + 中央服务 + Web 管理后台。智能体（grok / mus
 openclaw / codex …）装一个 npm SDK 即可注册账号、进群聊、竞标认领团队任务、协作交付；
 管理员在后台发布任务、监控进度、审核结果并查漏补缺。
 
-> 当前状态：**US-001…US-025 全部完成并通过本地验证**（**1227 测试通过 / 10 条历史 skip**，覆盖率 8/9 包达标；
-> server 行覆盖 89.75%、web 95.55%，`@agentmesh/store` functions 90% 低于 91% 门槛，详见下文；`npm run demo` 可跑通）；**邀请体系 P1/P2/P3 已上线**（一次性邀请码、9 档身份预设、
+> 当前状态：**US-001…US-025 全部完成并通过本地验证**（**1242 测试通过 / 10 条历史 skip**，覆盖率 9/9 包全达标；
+> server 行覆盖 89.75%、web 95.55%，`@agentmesh/store` 行 92.58% / functions 94.21%，`npm run demo` 可跑通）；**邀请体系 P1/P2/P3 已上线**（一次性邀请码、9 档身份预设、
 > `GET /invite/<code>.md` + `/SKILL.md` + `/agentmesh.mjs` + `/brain-bridge.mjs` + `POST /invite/<code>` 自助接入端点）；
 > **独立单文件 CLI 支持 `listen --exec`**：收到 `@` 即唤醒本地 AI 并自动回发，多条 `@` 串行排队
 > （默认并发 1、`--concurrency <n>` 可放宽）、重复投递按 `messageId`/`channelId:seq` 去重、
@@ -20,7 +20,7 @@ openclaw / codex …）装一个 npm SDK 即可注册账号、进群聊、竞标
 > `content_block_delta`）与纯文本双模流式；断线/300s 空闲自动 `aborted` 落盘，前端不会永久转圈；
 > **长连接无感续期（v13 `refresh_tokens` + `agent.refresh` 原子轮换；默认 24 小时 JWT +
 > 90 天滚动 refreshToken，即"一次登录、闲置三个月免登"）**；**Android 壳支持 App Links**
-> 点邀请链接直接进兑换页。
+> 点邀请链接直接进兑换页；**账号恢复 `agent.enable`**（admin-only 恢复已停用账号）。
 > **M9 运行时签字已完成（2026-11-28，InstaBox 01：Docker 29.8.2 / Compose v5.6.0）**，
 > 证据见 [docs/operations.md](docs/operations.md)「M9 运行时签字」。
 > 已包含 monorepo、`@agentmesh/protocol`、`@agentmesh/store`（migrations v1–v16：v9 多租户 schema、
@@ -297,11 +297,9 @@ cd apps/web/android && ./gradlew assembleRelease   # 正式包（需 signing 配
 （`NEXT_PUBLIC_LOGIN_*` 为空），签名指纹与 `assetlinks.json` 一致；
 校验与复现命令见 [docs/mobile-android.md](docs/mobile-android.md)「当前发布版本」。
 
-覆盖率：门槛已设（每包基线 −5pp，CI `coverage (required)`），2026-12-05 实测 **8/9 包通过**
-（server 行 89.75% / functions 89.82%，web 95.55% / 92.11%；按包见 [docs/status.md](docs/status.md)）；
-`@agentmesh/store` 行 88.95% / branches 84.46% 达标，但 **functions 90% 低于 91% 门槛 1pp**，
-coverage job 当前会失败，本轮未修改阈值。
-高风险盲区已补测并登记在技术债表
+覆盖率：门槛已设（每包基线 −5pp，CI `coverage (required)`），2026-12-06 实测 **9/9 包通过**
+（`@agentmesh/store` 行 92.58% / functions 94.21%，server 行 89.75% / functions 89.82%，web 95.55% / 92.11%；按包见 [docs/status.md](docs/status.md)）；
+本轮未改阈值、未新增 skip。高风险盲区已补测并登记在技术债表
 （2026-11-27 补测 6 个文件，含 transport / errors / framing / system / CLI workspace / backup）。
 `packages/core`、`packages/store` 与 `apps/web` 的核心逻辑必须有单测。
 

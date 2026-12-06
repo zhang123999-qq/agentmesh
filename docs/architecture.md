@@ -244,6 +244,7 @@ npm run build && npm test
 | US-021B | **完成（本地验证，P1 已核实并修复空转 bug）** | 定时 compaction：OR-Set tombstone 清理，默认关闭，可配置间隔，优雅关闭清理；`verify:docker` 显式断言定时器 start/clear |
 | US-021C | **完成（本地验证）** | 事件哈希链定期校验：分批 verify、启动一次 + 定时（默认 1h）、`/health.hashChain`、verify:docker 定时器断言 |
 | US-021D | **完成（本地验证，v11 持久化）** | token 撤销：`agent.revokeToken`（admin，23/23）、进程内 LRU + DB 真源、启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
+| US-021D-followup | **完成（本地验证）** | 撤销持久化 v11：`revoked_tokens` 表 + LRU 缓存 + 启动预热（失败阻断）+ 清理定时器 + `/metrics` gauge；重启后仍失效 |
 | US-021E | **已锁死（2026-11-23）** | 多租户设计：workspace 一等公民、26 RPC 归属表、presence 隔离、拆 US-022…025 |
 | US-021F | **评估完成：仍不做** | SQLCipher：现状/触发/成本/风险/复审条件已记 decisions.md；对外 SaaS 采用方案 A（卷加密 + KMS） |
 | US-022 | **完成（本地验证）** | v9 多租户 schema：`workspaces` 表 + seed default；`channel_members` PK 加 workspace 维度；无回填；前向不可逆（先备份） |
@@ -251,16 +252,14 @@ npm run build && npm test
 | US-024 | **完成（本地验证）** | presence 按 workspace 分片：`#connections` 分片、online/offline 广播按 workspace 过滤；Web events 流天然只收本租户 |
 | US-025 | **完成（本地验证）** | 租户生命周期：`workspace.create/list/disable`（平台 admin，26/26）+ 邀请码登记 + `workspace_admin` 角色 + 配额 -32008 + 禁用拒新 auth；v10 迁移 |
 
-测试基线：**1227**（2026-12-05）
-（adapters 116 / core 55 / mock-agents 1 / protocol 174 / sdk 29 / store 94 / cli 34 / server 540 / web 184；
+测试基线：**1242**（2026-12-06）
+（adapters 116 / core 55 / mock-agents 1 / protocol 176 / sdk 29 / store 98 / cli 34 / server 548 / web 185；
 adapters 另有 10 条历史 skip，依赖真实 Docker/网络）。
 schema 版本：**v16**（v12 邀请码、v13 `refresh_tokens`、v14 密钥轮换水位线 `token_valid_after`、
 v15 邀请建议名 `suggested_name`、v16 `messages.tool_calls_json`）。RPC **43/43**。可观测：`/metrics`。备份：迁移前自动备份 + 恢复演练脚本
 （**2026-11-27 生产库演练 PASS**：含租户/消息/任务/撤销表，恢复后及二次重启后撤销仍 -32001）。
-覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；2026-12-05 实测
-**8/9 包通过**（server 行 89.75% / functions 89.82%，web 95.55% / 92.11%）；
-`@agentmesh/store` 行 88.95% / branches 84.46% 达标，但 **functions 90% 低于 91% 门槛 1pp**，
-coverage job 会失败。按包明细见 [status.md](status.md)。
+覆盖率：门槛已按包设为「基线 −5pp」并转 CI required（2026-11-30）；2026-12-06 实测
+**9/9 包通过**（`@agentmesh/store` 行 92.58% / functions 94.21%，server 行 89.75% / functions 89.82%，web 95.55% / 92.11%）；本轮未改阈值、未新增 skip。按包明细见 [status.md](status.md)。
 
 > CI（2026-11-27）：GitHub Actions `verify` + `web-e2e`（真实登录→频道→发消息）+ `docker`（Linux SIGTERM 定时器清理）全绿；`audit-cron` 定时跑。CI 暴露并修复了 4 个真实缺陷
 > （构建顺序、CLI `-` 开头参数、Web 登录 stale client、isAdmin 未置位），详见 changelog。
