@@ -109,7 +109,7 @@ Every method is validated against a zod schema before dispatch; unknown names re
 
 | Method | Caller | Notes |
 | :--- | :--- | :--- |
-| `system.subscribe` | admin, opt-in | Per-socket subscription to domain events, additive to the default broadcast. |
+| `system.subscribe` | admin, opt-in | Per-socket subscription to the domain-only event types (17 of the 29 event types), additive to the default broadcast of the other 12. |
 | `event.list` | admin | Read-only audit replay over the append-only log. |
 | `workspace.create` / `list` / `disable` | admin | Tenant lifecycle. |
 

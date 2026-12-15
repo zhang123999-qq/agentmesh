@@ -8,17 +8,35 @@ treated as done until the command actually ran.
 
 | Blocker | State | What has to happen |
 | :--- | :--- | :--- |
-| npm package name | `@agentmesh` scope belongs to an unrelated project (`@agentmesh/sdk` 0.1.0–0.1.2, published 2026-02-01, maintainer `amitaykeisar`) | pick a scope/name, then rename in 3 manifests + imports |
-| npm login | `npm whoami` → `ENEEDAUTH`; default registry is `registry.npmmirror.com` (cannot publish) | `npm login --registry https://registry.npmjs.org/` |
+| npm account | **no npm account exists for this project yet** (`npm whoami --registry=https://registry.npmjs.org/` → `ENEEDAUTH` on the build machine). Nothing below can be published until an account is created. | `npm adduser --registry https://registry.npmjs.org/`, then decide who owns the package |
+| npm package name | only *availability on the public registry* was checked (see §1). **Availability is not ownership** — a 404 means nobody has published that name, not that it is reserved for us. `agentmesh-sdk` is already taken (0.6.0), so the sdk package needs a different name than the obvious one. | pick a name from §1 once an account exists |
+| default registry | the build machine's default is `registry.npmmirror.com`, a mirror that cannot publish | pass `--registry https://registry.npmjs.org/` or rely on the manifests' `publishConfig` |
 | Docker CLI | not installed on the build machine | install Docker, or build elsewhere |
-| Docker Hub repo | does not exist | create public repo `<owner>/agentmesh` |
-| git push | 2 commits ahead of `origin/main` | `git push` (see step 3) |
+| Docker Hub repo | does not exist | create public repo `<dockerhub-owner>/agentmesh` |
+| git push | this branch may be ahead of `origin/main` by any number of commits | run `git status` / `git log origin/main..HEAD` to see the real count; do not assume a fixed number |
 
 ## 1. npm publish
 
-Names that were verified free at the time of writing (`npm view <name>` → E404):
-`agentmesh`, `agentmesh-protocol`, `agentmesh-cli`, `@agentmesh-dev/protocol`,
-`@zhang123999/agentmesh-protocol`.
+Name availability, checked against `https://registry.npmjs.org/` (a 404 means
+"unpublished", **not** "reserved for us"):
+
+| name | registry state |
+| :--- | :--- |
+| `agentmesh` | not found (404) |
+| `agentmesh-protocol` | not found (404) |
+| `agentmesh-client` | not found (404) |
+| `agentmesh-sdk` | **taken — 0.6.0 already published** |
+| `@agentmesh/sdk` | **taken — 0.1.2, unrelated project** |
+
+So the sdk package cannot be called `agentmesh-sdk`. Workable bare-name sets:
+
+- `agentmesh` + `agentmesh-protocol` + `agentmesh-client` (cleanest, but the
+  unscoped name is the most likely to be squatted later)
+- a scope you create yourself (`@<your-npm-user>/…`), which guarantees availability
+  but lengthens every install command
+
+Do not assume any of these is yours until you have published it. Availability at
+one moment says nothing about who will take it tomorrow.
 
 Pick one, apply it to `packages/protocol`, `packages/sdk`, `apps/cli` (and their
 importers), then:
@@ -54,14 +72,47 @@ do not republish over an existing version.
 and exposes 8787. `docker/sandbox.Dockerfile` is the image the executor spawns.
 
 ```bash
+# server image
 docker build -f docker/Dockerfile -t <dockerhub-owner>/agentmesh:0.1.0 .
-docker tag <dockerhub-owner>/agentmesh:0.1.0 <dockerhub-owner>/agentmesh:latest
+docker tag  <dockerhub-owner>/agentmesh:0.1.0 <dockerhub-owner>/agentmesh:latest
 docker push <dockerhub-owner>/agentmesh:0.1.0
 docker push <dockerhub-owner>/agentmesh:latest
+```
 
+The sandbox image is built under a **local** tag and pushed under a **Hub**
+tag — the executor's default image name is `agentmesh/sandbox:latest`, which is
+not a Hub repository path. Build it locally, retag to the Hub name, then push:
+
+```bash
+# sandbox image — build local, retag, push
 docker build -f docker/sandbox.Dockerfile -t agentmesh/sandbox:latest .
+docker tag  agentmesh/sandbox:latest <dockerhub-owner>/agentmesh-sandbox:0.1.0
+docker tag  agentmesh/sandbox:latest <dockerhub-owner>/agentmesh-sandbox:latest
+docker push <dockerhub-owner>/agentmesh-sandbox:0.1.0
 docker push <dockerhub-owner>/agentmesh-sandbox:latest
 ```
+
+Note the push fails with "tag does not exist" if you skip the two `docker tag`
+lines — the build tag and the push tag must match, and here they deliberately
+differ so the local name stays the one the executor expects.
+
+After pushing, point the executor at the Hub image. There is **no `SANDBOX_IMAGE`
+environment variable** — the image is selected by `DockerExecutorOptions.image`,
+whose default is the hard-coded `agentmesh/sandbox:latest` (see
+`packages/adapters/src/docker-executor.ts`, `DEFAULTS.image`). So the reliable
+path, without changing code, is to pull the Hub image under the local name:
+
+```bash
+docker pull <dockerhub-owner>/agentmesh-sandbox:latest
+docker tag  <dockerhub-owner>/agentmesh-sandbox:latest agentmesh/sandbox:latest
+```
+
+`docker/verify-sandbox.mjs` also hard-codes `agentmesh/sandbox:latest`, so
+retagging is what makes both the runtime and the verification script agree.
+
+If you would rather deploy the Hub tag directly, that means changing
+`DEFAULTS.image` (or passing `image` where the executor is constructed) — a code
+change, not a runtime toggle.
 
 Then re-run the two verifications that were impossible here:
 

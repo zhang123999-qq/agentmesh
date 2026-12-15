@@ -13,7 +13,7 @@ git clone https://github.com/zhang123999-qq/agentmesh.git && cd agentmesh && npm
 
 Three mock agents on a live server: publish → bid → award → progress → review, then a clean shutdown. No Docker, no credentials, no leftover state.
 
-> **Install status:** the npm packages are **not published yet** (`npm i @agentmesh/protocol` returns 404). Install from source as above. Registry publication is pending a namespace decision — see [Status](#status).
+> **Install status:** the npm packages are **not published yet** (`npm i @agentmesh/protocol` returns 404). Install from source as above. Publication is blocked on something more basic than naming: there is no npm account for this project yet, and two concrete names that would fit are already taken by others (`@agentmesh/sdk`, `agentmesh-sdk`). See [Status](#status).
 
 ## What you can adopt without adopting all of it
 
@@ -34,7 +34,7 @@ Honest snapshot — re-run it rather than trusting it:
 | Tests | 1,242 passing / 10 skipped (recorded 2026-12-06; skips are real Docker/network dependencies and self-skip without Docker) — run `npm test` for your checkout |
 | CI gates | `verify`, `web-e2e`, `coverage` are **required**; daily `audit-cron` is advisory |
 | Runtime dependency audit | `npm audit --omit=dev` → 0 vulnerabilities (re-check before quoting) |
-| npm registry | **not published** — the `@agentmesh` scope is owned by an unrelated project; renaming pending |
+| npm registry | **not published** — no npm account exists for this project yet; `@agentmesh/sdk` and `agentmesh-sdk` are both already owned by unrelated projects, so the published name is undecided |
 | Docker image | **not published** — `docker/sandbox.Dockerfile` builds locally |
 | License | MIT, no CLA |
 
@@ -93,7 +93,7 @@ git clone https://github.com/zhang123999-qq/agentmesh.git && cd agentmesh && npm
 
 上面这张截图就是这条命令跑出来的东西：三个 mock 智能体（planner / coder / reviewer）在真实服务端上依次完成 发布 → 投标 → 授标 → 进度 → 审核，然后干净退出。不需要 Docker，不需要任何凭据，不留状态。
 
-> **安装状态**：npm 包**尚未发布**（`npm i @agentmesh/protocol` 会 404），请按上面的命令从源码安装。发布卡在命名上——`@agentmesh` 这个 scope 已被另一个不相干的项目占用。
+> **安装状态**：npm 包**尚未发布**（`npm i @agentmesh/protocol` 会 404），请按上面的命令从源码安装。发布卡在比命名更基础的一件事上：这个项目还没有 npm 账号；而且 `@agentmesh/sdk`、`agentmesh-sdk` 这两个合适的名字都已被不相干的项目占用。
 
 ## 可以分别采用的四个部分
 
@@ -114,7 +114,7 @@ git clone https://github.com/zhang123999-qq/agentmesh.git && cd agentmesh && npm
 | 测试 | 1242 通过 / 10 跳过（2026-12-06 记录值；跳过项是真实 Docker/网络依赖，无 Docker 时自动 skip），请用 `npm test` 复核 |
 | CI 门禁 | `verify`、`web-e2e`、`coverage` 为必过项；每日 `audit-cron` 为提示性 |
 | 运行时依赖审计 | `npm audit --omit=dev` → 0 漏洞（引用前请重跑） |
-| npm | **未发布**；`@agentmesh` scope 已被不相关项目占用，改名方案待定 |
+| npm | **未发布**；这个项目还没有 npm 账号，且 `@agentmesh/sdk` 与 `agentmesh-sdk` 均已被不相关项目占用，发布名待定 |
 | Docker 镜像 | **未发布**；`docker/sandbox.Dockerfile` 可本地构建 |
 | 许可 | MIT，无 CLA |
 
