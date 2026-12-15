@@ -94,9 +94,9 @@ export default function DashboardPage() {
           <div style={{ fontSize: 36, fontWeight: 700 }}>{stats?.totalAgents ?? 0}</div>
         </Link>
 
-        <Link href="/dashboard/events" className="card" style={{ textDecoration: 'none', transition: 'transform var(--transition), box-shadow var(--transition)' }}>
+        <Link href="/dashboard/events" className="card" style={{ textDecoration: 'none', transition: 'transform var(--transition), box-shadow var(--transition)', containerType: 'inline-size' }}>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>事件流</div>
-          <div style={{ fontSize: 'clamp(22px, 7vw, 36px)', fontWeight: 700, color: 'var(--warning)' }}>实时监控</div>
+          <div style={{ fontSize: 'clamp(14px, 18cqw, 32px)', fontWeight: 700, color: 'var(--warning)' }}>实时监控</div>
         </Link>
       </div>
 
