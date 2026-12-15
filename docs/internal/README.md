@@ -40,3 +40,11 @@ report to match today's baseline — add a new one.
 If an internal record starts being cited by `docs/en/`, promote the *content* into
 `docs/en/` (rewritten for an outside reader, without the identifiers) and leave the
 original here as history. The two must not be edited in parallel.
+
+## Files in this directory
+
+| File | Purpose |
+| :--- | :--- |
+| [`release-runbook.md`](release-runbook.md) | Release procedure for v0.1.0: preconditions, tag steps, sandbox image build/push, rollback |
+| [`release-notes-v0.1.0.md`](release-notes-v0.1.0.md) | Draft release notes, kept in sync with `CHANGELOG.md` |
+| [`launch-posts.md`](launch-posts.md) | Draft posts for r/mcp, r/LocalLLaMA, HN and V2EX — **none published** |
