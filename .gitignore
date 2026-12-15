@@ -54,10 +54,8 @@ backups/
 # restore drill scratch (databases + evidence)
 .drill-tmp/
 
-# 2026-12-05 early acceptance screenshots: referenced by no tracked report,
-# and some filenames carry an internal project codename -> keep out of the repo.
-# The 18 images used by reports/2026-12-05-all-in-one-acceptance.md live under
-# assets/2026-12-05-all-in-one/ and ARE tracked.
-docs/reports/assets/2026-12-05-*.png
-docs/reports/assets/2026-12-05-*.json
-docs/reports/assets/2026-12-05-*.sh
+# Local-only evidence: field screenshots and scripts that carry internal
+# deployment detail (daemon names, PIDs, host paths, model names).
+# Every SUBDIRECTORY under _local/ is ignored; _local/README.md stays tracked
+# so the folder explains itself on GitHub.
+docs/reports/assets/_local/*/
