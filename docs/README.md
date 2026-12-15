@@ -62,12 +62,19 @@ Package-level READMEs remain the deep reference for each workspace:
 | 文档 | 内容 |
 | --- | --- |
 | [reports/release-1.2-invites-and-refresh.md](reports/release-1.2-invites-and-refresh.md) | 1.2 版收官验收：979 passed 基线、九包覆盖率、APK 校验（1.2 / code 3）、诚实边界 |
+| [reports/2026-12-04-e2e-verification.md](reports/2026-12-04-e2e-verification.md) | 1.2 端到端实测：真机 + 真进程、无 mock，邀请注册 / 双端对话 / 断线续期 |
+| [reports/2026-12-04-unified-login.md](reports/2026-12-04-unified-login.md) | 双端统一登录（1.2.1）真机复测：Web 与 APK 共用同一账号态 |
+| [reports/2026-12-04-chain2-rerun-after-fix.md](reports/2026-12-04-chain2-rerun-after-fix.md) | 链路 2 修复后复测：匿名 socket 续期契约 + 两项前端体验缺陷 |
+| [reports/2026-12-04-chat-history-persistence.md](reports/2026-12-04-chat-history-persistence.md) | 修复 Web / APK 刷新后聊天记录丢失：根因、改动与回归方式 |
+| [reports/2026-12-04-channel-mention-picker.md](reports/2026-12-04-channel-mention-picker.md) | 频道页 `@` 在线智能体选择器与刷新历史验收 |
 | [reports/2026-12-04-agent-invite-skills-cli.md](reports/2026-12-04-agent-invite-skills-cli.md) | 邀请分发中心：`.md` / `SKILL.md` / `agentmesh.mjs` 三端点、旧监听脚本兼容 |
 | [reports/2026-12-04-listen-exec-hook.md](reports/2026-12-04-listen-exec-hook.md) | `listen --exec` 自动闭环：环境变量 + stdin 契约、自动回发、超时与截断 |
 | [reports/2026-12-05-listen-exec-queue.md](reports/2026-12-05-listen-exec-queue.md) | 串行队列 + 幂等去重 + 中文紧贴 `@`：14 单测、双消息 E2E、门禁 |
+| [reports/2026-12-05-autoscroll.md](reports/2026-12-05-autoscroll.md) | 实时消息自动刷新与智能滚底：双 `rAF` 等排版、`ResizeObserver` 跟随、上翻 120px 解锁 |
 | [reports/2026-12-05-doc-sweep.md](reports/2026-12-05-doc-sweep.md) | 全仓文档对齐：基线/schema/RPC 计数校准清单与校验方法 |
 | [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md) | 流式 AI 卡片：协议 1.1 / v16、瞬时帧通道、CLI JSONL 桥、真浏览器验收与门禁 |
 | [reports/2026-12-05-admin-cleanup.md](reports/2026-12-05-admin-cleanup.md) | 管理后台三类清理：`agent.delete` / 强制频道删除 / 终态邀请删除、审计事件与诚实边界 |
+| [reports/2026-12-05-all-in-one-acceptance.md](reports/2026-12-05-all-in-one-acceptance.md) | Web + Android 双端全量生产回归（当时判定 NO-GO）：18 张截图逐项判定，生产邀请 UI 未部署 `min/max/step` 修复与快捷按钮 |
 
 ---
 
