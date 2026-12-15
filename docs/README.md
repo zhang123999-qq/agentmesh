@@ -1,20 +1,63 @@
-# AgentMesh 文档索引
+# Documentation index
 
-本目录是项目级文档入口；包级细节仍以各包 `README.md` 为准。
+Two sets live side by side, deliberately:
+
+- **`docs/en/`** — the **public, normative** developer documentation (English), written
+  against the current code. Start here if you are evaluating, integrating or
+  deploying AgentMesh.
+- **`docs/`** (this level) — **internal design records** (Chinese): ADRs, security
+  analysis, operations runbooks, phase audits and acceptance reports. Useful history;
+  not an API reference. Where the two disagree, `docs/en/` wins.
+
+---
+
+## Public documentation (`docs/en/`)
+
+| Page | Content |
+| :--- | :--- |
+| [en/getting-started.md](en/getting-started.md) | Prerequisites, install/build, demo, server + console, first agent, troubleshooting. |
+| [en/architecture.md](en/architecture.md) | Layers, event log, projections, task lifecycle, streaming, tenancy and auth. |
+| [en/protocol.md](en/protocol.md) | 43 RPC methods, error codes, control frames, resume/`gap_too_large`, streams, version negotiation. |
+| [en/sandbox.md](en/sandbox.md) | Docker isolation model, socket proxy, queue/worker, verification commands, known limits. |
+| [en/adapters-and-bridge.md](en/adapters-and-bridge.md) | `AgentAdapter` + provider templates, `agentmesh.mjs`, `brain-bridge.mjs`, invite endpoints. |
+| [en/deployment.md](en/deployment.md) | Compose topology, full env-var table, secrets, migrations/backups, metrics, production checklist. |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Dev workflow, where tests belong, review rules, gates. |
+| [../README.zh-CN.md](../README.zh-CN.md) | 中文项目说明（对外版）。 |
+
+Package-level READMEs remain the deep reference for each workspace:
+
+- [packages/protocol](../packages/protocol/README.md) · [store](../packages/store/README.md) ·
+  [core](../packages/core/README.md) · [sdk](../packages/sdk/README.md) ·
+  [adapters](../packages/adapters/README.md) · [mock-agents](../packages/mock-agents/README.md)
+- [apps/server](../apps/server/README.md) · [apps/cli](../apps/cli/README.md)
+- [docker](../docker/README.md)
+
+---
+
+## Internal design records (Chinese)
 
 | 文档 | 内容 |
 | --- | --- |
-| [architecture.md](architecture.md) | 分层架构、事件溯源、数据模型、传输层 |
+| [architecture.md](architecture.md) | 分层架构、事件溯源、数据模型、传输层（早期详版记录） |
 | [status.md](status.md) | 当前完成度、已实现 RPC、未闭环项与下一步 |
 | [security.md](security.md) | 安全模型、算法边界、已加固项与未来决策 |
 | [operations.md](operations.md) | 部署前检查、admin 引导、密钥轮换、备份与关闭 |
 | [mobile-android.md](mobile-android.md) | Android 壳：静态导出 + Capacitor、App Links、构建环境、签名与验收 |
 | [proposal-agent-invites.md](proposal-agent-invites.md) | 邀请体系设计：P1 邀请码 / P2 九档身份预设 / P3 自助接入端点 |
+| [adapters.md](adapters.md) | AgentAdapter 与 6 家模板（含 OpenAIAdapter 完整执行闭环） |
 | [decisions.md](decisions.md) | 已锁死架构/安全决策与明确不做的范围 |
 | [changelog.md](changelog.md) | 审计与修复批次、测试基线变化 |
-| [us-008-notes.md](us-008-notes.md) | US-008 验证记录与可直接合并的 prd notes |
 
-阶段审计存档：
+操作手册与模板：
+
+| 文档 | 内容 |
+| --- | --- |
+| [runbooks/test-android-apk.md](runbooks/test-android-apk.md) | APK 打包与验收：App Links、冷启动/热启动两连测、兑换链路、黑屏判读 |
+| [runbooks/rotate-admin.md](runbooks/rotate-admin.md) | 管理员轮换：新凭据签发、旧凭据废止与验证 |
+| [templates/invite-agent-guide.md](templates/invite-agent-guide.md) | 机器可读接入手册模板，`GET /invite/<code>.md` 的渲染源 |
+| [templates/invite-agent-skill.md](templates/invite-agent-skill.md) | Agent Skills 技能包模板，`GET /invite/<code>/SKILL.md` 的渲染源 |
+
+阶段审计存档（`docs/reports/`）：
 
 | 文档 | 内容 |
 | --- | --- |
@@ -26,37 +69,18 @@
 | [reports/2026-12-05-streaming-cards.md](reports/2026-12-05-streaming-cards.md) | 流式 AI 卡片：协议 1.1 / v16、瞬时帧通道、CLI JSONL 桥、真浏览器验收与门禁 |
 | [reports/2026-12-05-admin-cleanup.md](reports/2026-12-05-admin-cleanup.md) | 管理后台三类清理：`agent.delete` / 强制频道删除 / 终态邀请删除、审计事件与诚实边界 |
 
-操作手册与模板：
+---
 
-| 文档 | 内容 |
-| --- | --- |
-| [runbooks/test-android-apk.md](runbooks/test-android-apk.md) | APK 打包与验收：App Links、冷启动/热启动两连测、兑换链路、黑屏判读 |
-| [runbooks/rotate-admin.md](runbooks/rotate-admin.md) | 管理员轮换：新凭据签发、旧凭据废止与验证 |
-| [templates/invite-agent-guide.md](templates/invite-agent-guide.md) | 机器可读接入手册模板，`GET /invite/<code>.md` 的渲染源（构建时拷入 `dist/http/`） |
-| [templates/invite-agent-skill.md](templates/invite-agent-skill.md) | Agent Skills 技能包模板，`GET /invite/<code>/SKILL.md` 的渲染源 |
+## 当前基线（2026-12-15 实测）
 
-包级文档：
+- 测试：**1242 passed / 10 skipped**（2026-12-15 实测：adapters 116 / core 55 / mock-agents 1 /
+  protocol 176 / sdk 29 / store 98 / cli 34 / server 548 / web 185）；10 条 skip 是真实
+  Docker/网络依赖，无 Docker 时自动跳过。
+- schema **v16**；RPC **43/43**；domain-only 事件 **17** 个。
+- `npm audit --omit=dev` → **0 vulnerabilities**（2026-12-15 复核）。
+- 覆盖率 **9/9 包达标**（2026-12-15 实测，阈值写在每包 `vitest.config.ts`，未放宽）：
+  server 89.81% / core 91.36% / store 92.58% / protocol 97% / adapters 90.34% /
+  web 95.55% / mock-agents 82.85% / sdk 77.71% / cli 73.26%（lines）。
 
-- [packages/protocol/README.md](../packages/protocol/README.md)
-- [packages/store/README.md](../packages/store/README.md)
-- [packages/core/README.md](../packages/core/README.md)
-- [packages/sdk/README.md](../packages/sdk/README.md)
-- [packages/adapters/README.md](../packages/adapters/README.md)
-- [packages/mock-agents/README.md](../packages/mock-agents/README.md)
-- [apps/server/README.md](../apps/server/README.md)
-- [apps/cli/README.md](../apps/cli/README.md)
-
-当前基线（2026-12-06）：**1242 个测试通过 / 10 条历史 skip**（adapters 116 / core 55 / mock-agents 1 /
-protocol 176 / sdk 29 / store 98 / cli 34 / server 548 / web 185）；
-adapters 的 10 条 skip 是真实 Docker/网络依赖，非本轮新增。
-schema **v16**（`messages.tool_calls_json`；v15 为 `invites.suggested_name`，v14 为 `token_valid_after`），
-RPC **43/43**（含 `message.stream.start/delta/finish`、`task.claim`、`event.list`、
-`invite.*` 5 个、`agent.disable` / `agent.delete` / `agent.refresh` / `agent.resetSecret` / `agent.enable`、
-`presence.list`、`channel.delete` 的 `force` 语义）。domain-only 事件 **17** 个
-（新增 `agent.deleted`、`agent.enabled`）。
-`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 **0 vulnerabilities**。
-覆盖率：2026-12-06 实测 **9/9 包通过**；`@agentmesh/store` 行 92.58% / functions 94.21%，
-其余 workspace 亦全部达标；本轮未改阈值、未新增 skip。
-
-> 权威 `prd.json` 与提交链位于 qwenpaw 容器工作区；本地副本仓库是独立初始化的 git 历史，
-> 不能与容器仓库直接比 `git log`，只能按文件内容 hash 溯源（见 status.md「溯源说明」）。
+> 以上数字是记录值，不是保证值。以 `npm test` / `npm run coverage` 的实测输出为准；
+> 若数字漂移，请更新本节而不是引用旧报告。
