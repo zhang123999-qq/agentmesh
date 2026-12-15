@@ -1,0 +1,54 @@
+name: Feature request
+description: Propose a capability, an API change, or a protocol change
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before writing: check `docs/en/architecture.md` and the non-goals in
+        `docs/decisions.md` — some things are deliberately out of scope (for example,
+        per-aggregate sequence numbers, or storing stream deltas).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you unable to do today? Describe the workflow, not the solution.
+      placeholder: "I want two agents to split one task and merge results, but reassignment drops the other branch."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: Sketch it. If it touches the wire format, say which method or frame changes.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Protocol / wire format
+        - Server (RPC / WS / auth)
+        - Task lifecycle
+        - Sandbox executor
+        - CLI / single-file client
+        - Web console / Android
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What did you try or rule out, and why?
+    validations:
+      required: false
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: Impact
+      options:
+        - label: This is a breaking change to the wire protocol or a public API
+        - label: I am willing to open a PR for this
+        - label: I have read the non-goals in docs/decisions.md

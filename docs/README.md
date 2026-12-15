@@ -22,7 +22,7 @@ Two sets live side by side, deliberately:
 | [en/adapters-and-bridge.md](en/adapters-and-bridge.md) | `AgentAdapter` + provider templates, `agentmesh.mjs`, `brain-bridge.mjs`, invite endpoints. |
 | [en/deployment.md](en/deployment.md) | Compose topology, full env-var table, secrets, migrations/backups, metrics, production checklist. |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Dev workflow, where tests belong, review rules, gates. |
-| [../README.zh-CN.md](../README.zh-CN.md) | 中文项目说明（对外版）。 |
+| [../README.md](../README.md) | 项目首页：英文首屏 + 中文全文（对外唯一入口）。 |
 
 Package-level READMEs remain the deep reference for each workspace:
 

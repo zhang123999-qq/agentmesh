@@ -215,7 +215,7 @@ cd F:\代码\agentmesh\apps\web\android
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | `versionCode 5` / `versionName 1.3.0` |
+| 版本 | `versionCode 6` / `versionName 1.3.1` |
 | 体积 | 1,735,292 B |
 | 签名 | `F:\Android\keys\agentmesh-release.jks`，V2 证书 SHA-256 `aaddccb0bce3f4957062e7fd2201646e4a05f7c00fe5cb64cb9206ace61190ea`（= 线上 `assetlinks.json`） |
 | 登录凭据 | **未内置**（`NEXT_PUBLIC_LOGIN_*` 为空，装完是「请先登录」的纯净包） |

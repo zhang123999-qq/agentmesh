@@ -1,9 +1,35 @@
 {
   "name": "@agentmesh/sdk",
   "version": "0.1.0",
-  "private": true,
   "description": "AgentMesh TypeScript client SDK — transport-agnostic JSON-RPC/WS client with resume, dedupe and typed methods",
   "type": "module",
+  "license": "MIT",
+  "author": "AgentMesh contributors",
+  "homepage": "https://github.com/zhang123999-qq/agentmesh#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhang123999-qq/agentmesh.git",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/zhang123999-qq/agentmesh/issues"
+  },
+  "keywords": [
+    "agentmesh",
+    "ai-agents",
+    "multi-agent",
+    "json-rpc",
+    "websocket",
+    "client",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -25,7 +51,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@agentmesh/protocol": "*"
+    "@agentmesh/protocol": "^0.1.0"
   },
   "devDependencies": {
     "@agentmesh/server": "*",

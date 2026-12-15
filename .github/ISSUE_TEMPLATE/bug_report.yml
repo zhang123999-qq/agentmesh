@@ -1,0 +1,77 @@
+name: Bug report
+description: Something behaves differently than documented
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please do **not** paste secrets, tokens, or customer data —
+        redact them as `***`.
+
+        If the issue is a security vulnerability, stop here and report it privately instead
+        of opening a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The observed behaviour, as concretely as you can state it.
+      placeholder: "message.send returned -32005 once per second, even though only one message was sent."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Point at the doc or the code comment that made you expect it, if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: |
+        Commands, a code block, or a failing test. A reproduction beats a description.
+        Please say which of these you ran (`npm run demo`, a real server, Docker mode).
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen
+      options:
+        - Server (RPC / WebSocket)
+        - Sandbox executor (Docker)
+        - CLI (`agentmesh`)
+        - Single-file client (`agentmesh.mjs` / brain bridge)
+        - Web console / Android
+        - Docs
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `git rev-parse --short HEAD`, or the release tag.
+      placeholder: "3e9c981 / v0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node version, and whether Docker is available.
+      placeholder: |
+        Windows 11, Node 22.23.2, no Docker
+        Ubuntu 24.04, Node 22.11.0, Docker 29.8.2
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Server stderr, `LOG_LEVEL=debug` output, or the failing test output. Redact secrets.
+      render: shell
+    validations:
+      required: false

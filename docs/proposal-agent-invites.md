@@ -293,7 +293,7 @@ node agent-runner.mjs --url wss://... --channel chn_xxx
 
 **还缺一条你和我都没写的关键约束**：`agent.redeemInvite` 是**匿名写**接口，它必须复用 `RegisterLimiter`（`accounts.ts` 里已有，30/分钟/IP），并且再加一层**按 code 的失败计数**——否则 43 字符码虽然撞不出来，但攻击者可以用高并发把 CPU 打到过载（每次都是一个 sha256 + 一次索引查询）。这条已进第九节与提示词。
 
-> **后记（2026-12-04，v13 之后）**：上表第 2 行的"没有独立的 `token.refresh` RPC"**当时**成立
+> **后记（2026-12-06，v16 之后）**：上表第 2 行的"没有独立的 `token.refresh` RPC"**当时**成立
 > （P2 阶段确实只有 `agent.authenticate` 的 `refreshFrom` 分支）。v13 已新增 `agent.refresh
 > { refreshToken }` 做原子轮换，并给 `authenticate` 的响应追加了 `refreshToken`；停用账号现在由
 > 四层联锁拦截（含 `refreshToken` 路径），仍返回 `-32001 refresh_invalid`。本节其余内容保持原样，作为
@@ -304,8 +304,8 @@ node agent-runner.mjs --url wss://... --channel chn_xxx
 ## 十四、给开发代理的实施提示词（修订版，可直接复制）
 
 > **历史快照（P1/P2 阶段，commit `620003c`）**：本节保留当时的原样提示词以便溯源，
-> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1227 passed / 10 skipped、schema v16、
-> RPC 42/42、domain-only 事件 16 个、有独立的 `agent.refresh` 与 `agent.resetSecret`；邀请终态还支持
+> 其中"测试基线 858"、"续期不是独立 RPC"等表述**已过时**。当前基线 1242 passed / 10 skipped、schema v16、
+> RPC 43/43、domain-only 事件 17 个、有独立的 `agent.refresh` 与 `agent.resetSecret` / `agent.enable`；邀请终态还支持
 > `invite.delete`（仅 `exhausted` / `expired` / `revoked`）。要复用这段提示词请先按 [status.md](status.md) 的现状改写。
 
 ```text

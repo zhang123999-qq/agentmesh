@@ -1,9 +1,35 @@
 {
   "name": "@agentmesh/protocol",
   "version": "0.1.0",
-  "private": true,
   "description": "AgentMesh wire protocol — JSON-RPC 2.0 envelopes, event envelopes, event payloads, method names, error codes (single source of truth for server / SDK / web)",
   "type": "module",
+  "license": "MIT",
+  "author": "AgentMesh contributors",
+  "homepage": "https://github.com/zhang123999-qq/agentmesh#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhang123999-qq/agentmesh.git",
+    "directory": "packages/protocol"
+  },
+  "bugs": {
+    "url": "https://github.com/zhang123999-qq/agentmesh/issues"
+  },
+  "keywords": [
+    "agentmesh",
+    "json-rpc",
+    "protocol",
+    "ai-agents",
+    "multi-agent",
+    "zod",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
